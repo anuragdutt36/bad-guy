@@ -1,3 +1,4 @@
+const path = require('path');
 const puppeteer = require('puppeteer');
 const fs = require('fs');
 const { execSync } = require('child_process');
@@ -16,11 +17,21 @@ try {
 }
 
 if (!alreadyInstalled) {
+  const cacheDir = path.join(__dirname, '.puppeteer-cache');
+  if (fs.existsSync(cacheDir)) {
+    console.log('[BUILD] Cleaning corrupted or incomplete .puppeteer-cache directory...');
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+
   console.log('[BUILD] Installing Chrome browser for Puppeteer...');
   try {
     execSync('npx puppeteer browsers install chrome', {
       stdio: 'inherit',
-      cwd: __dirname
+      cwd: __dirname,
+      env: {
+        ...process.env,
+        PUPPETEER_SKIP_CHROME_HEADLESS_SHELL_DOWNLOAD: 'true'
+      }
     });
   } catch (err) {
     console.error('[BUILD ERROR] Failed to install Chrome:', err.message);
@@ -39,3 +50,4 @@ try {
   console.error('[BUILD ERROR] Failed to resolve Chrome path:', err.message);
   process.exit(1);
 }
+
