@@ -1,0 +1,9 @@
+node_modules/
+.puppeteer-cache/
+.wwebjs_auth/
+.wwebjs_cache/
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
