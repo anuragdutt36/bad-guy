@@ -277,9 +277,10 @@ function addBotLog(msg) {
 }
 
 // --- PUPPETEER / CHROME CONFIGURATION ---
-// Rely on Puppeteer / whatsapp-web.js default automatic browser resolution
+// Global Google Chrome installation path on Render (/usr/bin/google-chrome-stable)
 const puppeteerOpts = {
   headless: true,
+  executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || (process.platform === 'darwin' && !fs.existsSync('/usr/bin/google-chrome-stable') ? undefined : '/usr/bin/google-chrome-stable'),
   args: [
     '--no-sandbox',
     '--disable-setuid-sandbox',

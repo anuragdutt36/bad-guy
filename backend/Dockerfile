@@ -17,7 +17,8 @@ RUN apt-get update && apt-get install -y \
     libpango-1.0-0 \
     libcairo2 \
     fonts-liberation \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/bin/chromium /usr/bin/google-chrome-stable || true
 
 WORKDIR /app
 
@@ -26,8 +27,8 @@ RUN npm install
 
 COPY . .
 
-# Point Puppeteer directly to the native Linux Chromium installation
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+# Point Puppeteer directly to Google Chrome executable path
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 EXPOSE 4000
