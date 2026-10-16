@@ -264,6 +264,7 @@ function buildReminderMessage(debtor, bill) {
   let PendingWhatsAppQueue = [];
   let botStatusMessage = 'INITIALIZING';
   let latestQrDataUrl = null;
+  let latestQR = null;
 
   // Cross-Platform Puppeteer Configuration & Auto-Discovery
   // Ensures Chrome for Testing is present in local cache (.puppeteerrc.cjs) or installs it automatically
@@ -335,6 +336,7 @@ function buildReminderMessage(debtor, bill) {
 
   // Windows & macOS friendly QR code renderer ({ small: true } renders cleanly on PowerShell & CMD)
   waClient.on("qr", async (qr) => {
+    latestQR = qr;
     try { latestQrDataUrl = await qrcode.toDataURL(qr); } catch (e) { }
     isBotReady = false;
     isWhatsAppReady = false;
@@ -1514,6 +1516,45 @@ function buildReminderMessage(debtor, bill) {
   // GET BOT HEALTH STATE
   app.get('/api/auth/bot-health', (req, res) => {
     res.json({ whatsappOnline: Boolean(isBotReady || isWhatsAppReady) });
+  });
+
+  // ADMIN QR GATEWAY ROUTE FOR DIRECT BROWSER AUTHENTICATION
+  app.get("/admin/qr", async (req, res) => {
+    if (isBotReady || isWhatsAppReady) {
+      return res.send(`
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #0A0D14; color: #10B981; padding: 40px; text-align: center;">
+          <h2 style="margin-bottom: 8px;">BADGUY. // WHATSAPP BOT CONNECTED ✅</h2>
+          <p style="color: #94A3B8;">The WhatsApp bot is authenticated and online.</p>
+        </div>
+      `);
+    }
+
+    if (!latestQR && !latestQrDataUrl) {
+      return res.send(`
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #F4F1EA; padding: 40px; text-align: center;">
+          <h2 style="margin-bottom: 8px;">BADGUY. // WHATSAPP QR GATEWAY</h2>
+          <h3 style="color: #555;">⏳ Bot is starting up or already connected. Refresh in 5 seconds.</h3>
+          <p style="margin-top: 20px; font-size: 12px; color: #666;">Page auto-refreshes every 5 seconds.</p>
+          <script>setTimeout(() => window.location.reload(), 5000);</script>
+        </div>
+      `);
+    }
+
+    try {
+      // Generate a clean scannable data URL image directly in the browser
+      const qrDataUrl = latestQrDataUrl || (await qrcode.toDataURL(latestQR));
+      res.send(`
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #F4F1EA; padding: 40px; text-align: center; box-sizing: border-box;">
+          <h2 style="margin-bottom: 8px;">BADGUY. // WHATSAPP QR GATEWAY</h2>
+          <p style="color: #333; margin-bottom: 20px;">Scan this QR code with your spare WhatsApp device:</p>
+          <img src="${qrDataUrl}" alt="WhatsApp QR Code" style="border: 3px solid #111; padding: 10px; background: white; width: 300px; height: 300px; box-shadow: 0 8px 24px rgba(0,0,0,0.12);" />
+          <p style="margin-top: 20px; font-size: 12px; color: #666;">Page auto-refreshes every 10 seconds.</p>
+          <script>setTimeout(() => window.location.reload(), 10000);</script>
+        </div>
+      `);
+    } catch (err) {
+      res.status(500).send("Error generating QR image");
+    }
   });
 
   // GET BOT STATUS & LIVE QR DATA URL
