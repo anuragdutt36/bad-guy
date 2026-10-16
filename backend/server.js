@@ -288,7 +288,11 @@ const puppeteerOpts = {
     '--disable-accelerated-2d-canvas',
     '--no-first-run',
     '--no-zygote',
-    '--disable-gpu'
+    '--disable-gpu',
+    '--blink-settings=imagesEnabled=false',
+    '--disable-remote-fonts',
+    '--disable-software-rasterizer',
+    '--single-process'
   ]
 };
 
@@ -299,6 +303,8 @@ const waClient = new Client({
     dataPath: AUTH_DIR,
     clientId: 'settle-os-central-business'
   }),
+  authTimeoutMs: 120000,
+  qrMaxRetries: 10,
   puppeteer: puppeteerOpts
 });
 
