@@ -5,9 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js",
-    "install:chrome": "puppeteer browsers install chrome",
-    "postinstall": "puppeteer browsers install chrome"
+    "build": "echo 'Skipping custom browser install'",
+    "dev": "node --watch server.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

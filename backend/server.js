@@ -333,8 +333,18 @@ function buildReminderMessage(debtor, bill) {
     return null;
   }
 
+  // On Render/Linux, prioritize PUPPETEER_EXECUTABLE_PATH or standard system Chromium; fallback to local Chrome on Mac/Win
+  const linuxRenderChrome = process.env.PUPPETEER_EXECUTABLE_PATH 
+    || (fs.existsSync("/usr/bin/google-chrome-stable") ? "/usr/bin/google-chrome-stable" : null)
+    || (fs.existsSync("/usr/bin/chromium-browser") ? "/usr/bin/chromium-browser" : null)
+    || (fs.existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : null)
+    || (process.platform === "linux" ? (process.env.PUPPETEER_EXECUTABLE_PATH || "/usr/bin/google-chrome-stable" || "/usr/bin/chromium-browser") : null);
+
+  const finalExecutablePath = linuxRenderChrome || resolveChromeExecutable();
+
   const puppeteerOpts = {
     headless: true,
+    executablePath: finalExecutablePath,
     args: [
       "--no-sandbox",
       "--disable-setuid-sandbox",
@@ -346,12 +356,10 @@ function buildReminderMessage(debtor, bill) {
     ]
   };
 
-  const detectedChrome = resolveChromeExecutable();
-  if (detectedChrome) {
-    puppeteerOpts.executablePath = detectedChrome;
-    console.log("[BADGUY.BOT] WhatsApp Bot linked to Chrome binary:", detectedChrome);
+  if (puppeteerOpts.executablePath) {
+    console.log("[BADGUY.BOT] WhatsApp Bot linked to Chrome binary:", puppeteerOpts.executablePath);
   } else {
-    console.warn('[BADGUY.BOT] ⚠️ Chrome binary not found automatically. Run "npm run install:chrome" in /backend to auto-download.');
+    console.warn("[BADGUY.BOT] ⚠️ System Chrome not detected. Set PUPPETEER_EXECUTABLE_PATH in environment.");
   }
 
   const waClient = new Client({
