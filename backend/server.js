@@ -325,6 +325,7 @@ function buildReminderMessage(debtor, bill) {
     console.log("\n=============================================================");
     console.log("[BADGUY.BOT] SCAN THIS QR CODE WITH YOUR WHATSAPP:");
     console.log("=============================================================\n");
+    console.log("[BADGUY.BOT] New QR code generated. View it at your /admin/qr route.");
     qrcodeTerminal.generate(qr, { small: true });
   });
 
@@ -339,6 +340,7 @@ function buildReminderMessage(debtor, bill) {
     botStatusMessage = 'CONNECTED';
     console.log('=============================================================');
     console.log('✅ [BADGUY.BOT] Central WhatsApp Business Bot is ONLINE!');
+    console.log('[BADGUY.BOT] WhatsApp client is ready and authenticated!');
     console.log('   Ready to dispatch personalized reminders for all users.');
     console.log('=============================================================');
   });
@@ -1499,42 +1501,35 @@ function buildReminderMessage(debtor, bill) {
     res.json({ whatsappOnline: Boolean(isBotReady || isWhatsAppReady) });
   });
 
-  // ADMIN QR GATEWAY ROUTE FOR DIRECT BROWSER AUTHENTICATION
-  app.get("/admin/qr", async (req, res) => {
-    if (isBotReady || isWhatsAppReady) {
+  // Expose a clean web route to view the scannable QR code image
+  app.get('/admin/qr', async (req, res) => {
+    if (!latestQR) {
       return res.send(`
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #0A0D14; color: #10B981; padding: 40px; text-align: center;">
-          <h2 style="margin-bottom: 8px;">BADGUY. // WHATSAPP BOT CONNECTED ✅</h2>
-          <p style="color: #94A3B8;">The WhatsApp bot is authenticated and online.</p>
-        </div>
-      `);
-    }
-
-    if (!latestQR && !latestQrDataUrl) {
-      return res.send(`
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #F4F1EA; padding: 40px; text-align: center;">
-          <h2 style="margin-bottom: 8px;">BADGUY. // WHATSAPP QR GATEWAY</h2>
-          <h3 style="color: #555;">⏳ Bot is starting up or already connected. Refresh in 5 seconds.</h3>
-          <p style="margin-top: 20px; font-size: 12px; color: #666;">Page auto-refreshes every 5 seconds.</p>
+        <div style="font-family: monospace; text-align: center; padding: 50px; background: #F4F1EA; color: #111;">
+          <h2>BADGUY. // WHATSAPP QR GATEWAY</h2>
+          <p style="color: #2D2D2D;">⏳ Bot is either already connected/authenticated or starting up.</p>
+          <p style="font-size: 12px;">If already scanned, you don't need this page. Refresh in 5 seconds if waiting for a new QR.</p>
           <script>setTimeout(() => window.location.reload(), 5000);</script>
         </div>
       `);
     }
 
     try {
-      // Generate a clean scannable data URL image directly in the browser
-      const qrDataUrl = latestQrDataUrl || (await qrcode.toDataURL(latestQR));
+      // Convert the text string into a clean, scannable PNG Data URL image
+      const qrDataUrl = await qrcode.toDataURL(latestQR);
       res.send(`
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #F4F1EA; padding: 40px; text-align: center; box-sizing: border-box;">
-          <h2 style="margin-bottom: 8px;">BADGUY. // WHATSAPP QR GATEWAY</h2>
-          <p style="color: #333; margin-bottom: 20px;">Scan this QR code with your spare WhatsApp device:</p>
-          <img src="${qrDataUrl}" alt="WhatsApp QR Code" style="border: 3px solid #111; padding: 10px; background: white; width: 300px; height: 300px; box-shadow: 0 8px 24px rgba(0,0,0,0.12);" />
-          <p style="margin-top: 20px; font-size: 12px; color: #666;">Page auto-refreshes every 10 seconds.</p>
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: monospace; background: #F4F1EA; color: #111;">
+          <h2 style="border-bottom: 2px solid #111; padding-bottom: 10px;">BADGUY. // WHATSAPP QR GATEWAY</h2>
+          <p>Scan this QR code using your spare WhatsApp mobile device:</p>
+          <div style="border: 4px solid #111; padding: 15px; background: white; box-shadow: 4px 4px 0px #2D2D2D; margin-top: 10px;">
+            <img src="${qrDataUrl}" alt="WhatsApp QR Code" style="width: 280px; height: 280px; display: block;" />
+          </div>
+          <p style="margin-top: 25px; font-size: 12px; color: #555;">This page auto-refreshes every 10 seconds.</p>
           <script>setTimeout(() => window.location.reload(), 10000);</script>
         </div>
       `);
     } catch (err) {
-      res.status(500).send("Error generating QR image");
+      res.status(500).send('Error generating QR code image');
     }
   });
 
