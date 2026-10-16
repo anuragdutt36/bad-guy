@@ -265,15 +265,49 @@ function buildReminderMessage(debtor, bill) {
   let botStatusMessage = 'INITIALIZING';
   let latestQrDataUrl = null;
 
-  // Cross-Platform Puppeteer Configuration
-  // Uses Puppeteer self-contained managed browser (.puppeteerrc.cjs), with optional valid custom binary override
-  const customExecutablePath = (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH))
-    ? process.env.PUPPETEER_EXECUTABLE_PATH
-    : undefined;
+  // Cross-Platform Puppeteer Configuration & Auto-Discovery
+  // Ensures Chrome for Testing is present in local cache (.puppeteerrc.cjs) or installs it automatically
+  function ensureChromeBrowser() {
+    // 1. Explicit override that actually exists on disk
+    if (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH)) {
+      console.log("[BADGUY.BOT] Using explicit PUPPETEER_EXECUTABLE_PATH:", process.env.PUPPETEER_EXECUTABLE_PATH);
+      return process.env.PUPPETEER_EXECUTABLE_PATH;
+    }
+
+    // 2. Check if Puppeteer managed browser already exists in cache
+    try {
+      const puppeteer = require("puppeteer");
+      const pPath = puppeteer.executablePath();
+      if (pPath && fs.existsSync(pPath)) {
+        return pPath;
+      }
+    } catch (e) {
+      console.log("[BADGUY.BOT] Chrome not detected in cache directory.");
+    }
+
+    // 3. Fallback: Automatically download & install Chrome on startup if missing
+    try {
+      const { execSync } = require("child_process");
+      console.log("[BADGUY.BOT] 📥 Downloading Chrome for Puppeteer into project cache...");
+      execSync("npx puppeteer browsers install chrome", {
+        cwd: __dirname,
+        stdio: "inherit"
+      });
+      const puppeteer = require("puppeteer");
+      const installedPath = puppeteer.executablePath();
+      console.log("[BADGUY.BOT] ✅ Successfully installed Chrome at:", installedPath);
+      return installedPath;
+    } catch (installErr) {
+      console.error("[BADGUY.BOT] ⚠️ Automatic browser install warning:", installErr.message);
+      return undefined;
+    }
+  }
+
+  const resolvedChromePath = ensureChromeBrowser();
 
   const puppeteerOpts = {
     headless: true,
-    ...(customExecutablePath ? { executablePath: customExecutablePath } : {}),
+    ...(resolvedChromePath ? { executablePath: resolvedChromePath } : {}),
     args: [
       "--no-sandbox",
       "--disable-setuid-sandbox",
@@ -285,10 +319,10 @@ function buildReminderMessage(debtor, bill) {
     ]
   };
 
-  if (customExecutablePath) {
-    console.log("[BADGUY.BOT] WhatsApp Bot linked to custom Chrome binary:", customExecutablePath);
+  if (resolvedChromePath) {
+    console.log("[BADGUY.BOT] WhatsApp Bot linked to Chrome binary:", resolvedChromePath);
   } else {
-    console.log("[BADGUY.BOT] WhatsApp Bot using Puppeteer default managed Chrome browser.");
+    console.log("[BADGUY.BOT] WhatsApp Bot launching with default Puppeteer browser settings.");
   }
 
   const waClient = new Client({
