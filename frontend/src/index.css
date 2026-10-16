@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #F4F1EA;
+    background-image: linear-gradient(to right, rgba(45, 45, 45, 0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(45, 45, 45, 0.06) 1px, transparent 1px);
+    background-size: 32px 32px;
+    color: #111111;
+    font-family: 'Space Grotesk', sans-serif;
+  }
+}
+
+.font-display {
+  font-family: 'Space Grotesk', sans-serif;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.brutal-shadow {
+  box-shadow: 4px 4px 0px #111111;
+}
+
+.brutal-shadow-sm {
+  box-shadow: 2px 2px 0px #111111;
+}
+
+.brutal-shadow-lg {
+  box-shadow: 6px 6px 0px #111111;
+}
+
+.brutal-btn {
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+  box-shadow: 4px 4px 0px #111111;
+}
+
+.brutal-btn:active {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0px #111111;
+}
+
+.receipt-jagged-top {
+  background-image: radial-gradient(circle at 8px 0px, #F4F1EA 6px, transparent 7px);
+  background-size: 16px 12px;
+}
+
+.receipt-jagged-bottom {
+  background-image: radial-gradient(circle at 8px 12px, #F4F1EA 6px, transparent 7px);
+  background-size: 16px 12px;
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+.animate-ticker {
+  display: inline-block;
+  white-space: nowrap;
+  animation: marquee 28s linear infinite;
+}

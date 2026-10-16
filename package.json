@@ -1,0 +1,18 @@
+{
+  "name": "badguy-bot-root",
+  "version": "1.0.0",
+  "description": "BADGUY.BOT - Automated Hostel Bill Chaser & Escalation Engine Full-Stack App",
+  "scripts": {
+    "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"yellow,cyan\" \"npm --prefix backend run dev\" \"npm --prefix frontend dev\"",
+    "start": "concurrently -n \"BACKEND,FRONTEND\" -c \"yellow,cyan\" \"npm --prefix backend start\" \"npm --prefix frontend dev\"",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend dev",
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "build": "npm --prefix frontend run build",
+    "start:backend": "npm --prefix backend start",
+    "start:frontend": "npm --prefix frontend preview"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
