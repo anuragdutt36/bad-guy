@@ -327,8 +327,8 @@ function addBotLog(msg) {
 
 
 // --- PUPPETEER / CHROME CONFIGURATION ---
+// --- PUPPETEER / CHROME CONFIGURATION ---
 const puppeteer = require("puppeteer");
-const fs = require("fs");
 
 const chromePath = puppeteer.executablePath();
 
