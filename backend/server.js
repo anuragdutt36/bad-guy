@@ -276,23 +276,49 @@ function addBotLog(msg) {
   console.log(line);
 }
 
+// --- STALE CHROMIUM LOCK CLEANER ---
+function cleanChromiumLocks(dir) {
+  if (!fs.existsSync(dir)) return;
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        cleanChromiumLocks(fullPath);
+      } else if (entry.name.includes('SingletonLock') || entry.name.includes('SingletonCookie') || entry.name.includes('SingletonSocket')) {
+        try {
+          fs.unlinkSync(fullPath);
+          console.log(`[BADGUY.BOT] Removed stale lock: ${fullPath}`);
+        } catch (e) {
+          console.warn(`[BADGUY.BOT] Could not remove lock ${fullPath}:`, e.message);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[BADGUY.BOT] Error cleaning locks in ${dir}:`, err.message);
+  }
+}
+
+// Clean any leftover profile locks before initializing
+cleanChromiumLocks(AUTH_DIR);
+
 // --- PUPPETEER / CHROME CONFIGURATION ---
-// Global Google Chrome installation path on Render (/usr/bin/google-chrome-stable)
 const puppeteerOpts = {
   headless: true,
-  executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || (process.platform === 'darwin' && !fs.existsSync('/usr/bin/google-chrome-stable') ? undefined : '/usr/bin/google-chrome-stable'),
+  executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || (process.platform === 'darwin' && !fs.existsSync('/usr/bin/chromium') ? undefined : '/usr/bin/chromium'),
+  protocolTimeout: 120000,
+  timeout: 120000,
   args: [
     '--no-sandbox',
     '--disable-setuid-sandbox',
     '--disable-dev-shm-usage',
-    '--disable-accelerated-2d-canvas',
-    '--no-first-run',
-    '--no-zygote',
     '--disable-gpu',
-    '--blink-settings=imagesEnabled=false',
-    '--disable-remote-fonts',
-    '--disable-software-rasterizer',
-    '--single-process'
+    '--no-first-run',
+    '--disable-extensions',
+    '--disable-crash-reporter',
+    '--disable-breakpad',
+    '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider',
+    '--blink-settings=imagesEnabled=false'
   ]
 };
 
@@ -344,6 +370,7 @@ waClient.on('disconnected', (reason) => {
   isWhatsAppReady = false;
   botStatusMessage = 'DISCONNECTED';
   console.warn('[BADGUY.BOT] Central WhatsApp disconnected:', reason);
+  cleanChromiumLocks(AUTH_DIR);
   try {
     waClient.initialize();
   } catch (e) {
@@ -557,6 +584,7 @@ async function startWhatsAppBot() {
   botStatusMessage = 'LAUNCHING_BROWSER';
   botInitError = null;
   addBotLog('[BADGUY.BOT] Launching headless browser for WhatsApp Web client...');
+  cleanChromiumLocks(AUTH_DIR);
   try {
     await waClient.initialize();
     addBotLog('[BADGUY.BOT] Client initialization initiated. Awaiting QR code or session connection...');

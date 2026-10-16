@@ -1,8 +1,9 @@
-FROM node:18-slim
+FROM node:20-slim
 
-# Install Chromium and all required system libraries for Puppeteer / whatsapp-web.js
 RUN apt-get update && apt-get install -y \
     chromium \
+    dbus \
+    procps \
     libnss3 \
     libatk1.0-0 \
     libatk-bridge2.0-0 \
@@ -16,22 +17,20 @@ RUN apt-get update && apt-get install -y \
     libgbm1 \
     libpango-1.0-0 \
     libcairo2 \
+    libasound2 \
     fonts-liberation \
-    && rm -rf /var/lib/apt/lists/* \
-    && ln -s /usr/bin/chromium /usr/bin/google-chrome-stable || true
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Copy backend package files and install dependencies
 COPY backend/package*.json ./
+ENV PUPPETEER_SKIP_DOWNLOAD=true
 RUN npm install
 
-# Copy backend source files
 COPY backend/ ./
 
-# Point Puppeteer directly to Google Chrome executable path
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable
-ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV DBUS_SESSION_BUS_ADDRESS=/dev/null
 
 EXPOSE 4000
 CMD ["node", "server.js"]
