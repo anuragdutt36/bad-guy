@@ -6,8 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "build": "rm -rf .puppeteer-cache && npx puppeteer browsers install chrome",
-    "dev": "node --watch server.js",
-    "postinstall": "npx puppeteer browsers install chrome"
+    "dev": "node --watch server.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
