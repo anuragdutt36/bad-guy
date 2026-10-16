@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "rm -rf .puppeteer-cache && npx puppeteer browsers install chrome && node -e \"const p=require('puppeteer'); const fs=require('fs'); const x=p.executablePath(); console.log('Chrome path:',x); if(!fs.existsSync(x)){console.error('Chrome executable missing');process.exit(1)} console.log('Chrome executable verified')\"",
+    "build": "node -e \"const p=require('puppeteer'); const fs=require('fs'); const x=p.executablePath(); console.log('Chrome path:',x); if(!fs.existsSync(x)){console.error('Chrome missing:',x);process.exit(1)} console.log('Chrome verified')\"",
     "dev": "node --watch server.js"
   },
   "dependencies": {
@@ -17,12 +17,16 @@
     "mongoose": "^9.11.2",
     "node-cron": "^4.6.0",
     "nodemailer": "^10.1.1",
-    "puppeteer": "^19.8.0",
+    "puppeteer": "^19.11.1",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
     "whatsapp-web.js": "^1.26.0"
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "allowScripts": {
+    "puppeteer@19.11.1": true,
+    "puppeteer@24.38.0": true
   }
 }
