@@ -265,86 +265,15 @@ function buildReminderMessage(debtor, bill) {
   let botStatusMessage = 'INITIALIZING';
   let latestQrDataUrl = null;
 
-  // Robust Cross-Platform Chrome Auto-Discovery (Windows, macOS, Linux)
-  function resolveChromeExecutable() {
-    // 1. Explicit environment variable override
-    if (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH)) {
-      return process.env.PUPPETEER_EXECUTABLE_PATH;
-    }
-
-    // 2. Native Puppeteer managed browser resolution
-    try {
-      const puppeteer = require("puppeteer");
-      const pPath = puppeteer.executablePath();
-      if (pPath && fs.existsSync(pPath)) {
-        return pPath;
-      }
-    } catch (e) {}
-
-    // 3. Scan ~/.cache/puppeteer/chrome for any installed Chrome for Testing version
-    try {
-      const cacheDir = path.join(os.homedir(), ".cache", "puppeteer", "chrome");
-      if (fs.existsSync(cacheDir)) {
-        const versions = fs.readdirSync(cacheDir);
-        for (const ver of versions) {
-          const fullVer = path.join(cacheDir, ver);
-          if (fs.statSync(fullVer).isDirectory()) {
-            const candidates = [
-              path.join(fullVer, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-              path.join(fullVer, "chrome-mac-x64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-              path.join(fullVer, "chrome-win64", "chrome.exe"),
-              path.join(fullVer, "chrome-win32", "chrome.exe"),
-              path.join(fullVer, "chrome-linux64", "chrome")
-            ];
-            for (const cand of candidates) {
-              if (fs.existsSync(cand)) return cand;
-            }
-          }
-        }
-      }
-    } catch (e) {}
-
-    // 4. Standard System Installed Browsers (macOS, Windows, Linux)
-    const systemCandidates = [
-      // macOS
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-      "/Applications/Chromium.app/Contents/MacOS/Chromium",
-      // Windows
-      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe") : null,
-      process.env.PROGRAMFILES ? path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe") : null,
-      process.env["PROGRAMFILES(X86)"] ? path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe") : null,
-      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-      "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-      "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-      // Linux
-      "/usr/bin/google-chrome-stable",
-      "/usr/bin/google-chrome",
-      "/usr/bin/chromium-browser",
-      "/usr/bin/chromium"
-    ].filter(Boolean);
-
-    for (const cand of systemCandidates) {
-      if (fs.existsSync(cand)) return cand;
-    }
-    return null;
-  }
-
-  // On Render/Linux, prioritize PUPPETEER_EXECUTABLE_PATH or standard system Chromium; fallback to local Chrome on Mac/Win
-  const linuxRenderChrome = process.env.PUPPETEER_EXECUTABLE_PATH 
-    || (fs.existsSync("/usr/bin/google-chrome-stable") ? "/usr/bin/google-chrome-stable" : null)
-    || (fs.existsSync("/usr/bin/chromium-browser") ? "/usr/bin/chromium-browser" : null)
-    || (fs.existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : null)
-    || (process.platform === "linux" ? (process.env.PUPPETEER_EXECUTABLE_PATH || "/usr/bin/google-chrome-stable" || "/usr/bin/chromium-browser") : null);
-
-  const finalExecutablePath = linuxRenderChrome || resolveChromeExecutable();
+  // Cross-Platform Puppeteer Configuration
+  // Uses Puppeteer self-contained managed browser (.puppeteerrc.cjs), with optional valid custom binary override
+  const customExecutablePath = (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH))
+    ? process.env.PUPPETEER_EXECUTABLE_PATH
+    : undefined;
 
   const puppeteerOpts = {
     headless: true,
-    executablePath: finalExecutablePath,
+    ...(customExecutablePath ? { executablePath: customExecutablePath } : {}),
     args: [
       "--no-sandbox",
       "--disable-setuid-sandbox",
@@ -356,10 +285,10 @@ function buildReminderMessage(debtor, bill) {
     ]
   };
 
-  if (puppeteerOpts.executablePath) {
-    console.log("[BADGUY.BOT] WhatsApp Bot linked to Chrome binary:", puppeteerOpts.executablePath);
+  if (customExecutablePath) {
+    console.log("[BADGUY.BOT] WhatsApp Bot linked to custom Chrome binary:", customExecutablePath);
   } else {
-    console.warn("[BADGUY.BOT] ⚠️ System Chrome not detected. Set PUPPETEER_EXECUTABLE_PATH in environment.");
+    console.log("[BADGUY.BOT] WhatsApp Bot using Puppeteer default managed Chrome browser.");
   }
 
   const waClient = new Client({

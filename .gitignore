@@ -44,3 +44,7 @@ Thumbs.db
 # Vercel Deployment Artifacts
 .vercel/
 frontend/.vercel/
+
+# Puppeteer Cache Directory
+.puppeteer-cache/
+backend/.puppeteer-cache/
