@@ -1,6 +1,7 @@
 FROM node:20-slim
 
 RUN apt-get update && apt-get install -y \
+    git \
     chromium \
     dbus \
     procps \
@@ -32,5 +33,6 @@ COPY . .
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 ENV DBUS_SESSION_BUS_ADDRESS=/dev/null
 
-EXPOSE 4000
+EXPOSE 10000 4000
 CMD ["node", "server.js"]
+

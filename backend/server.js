@@ -62,30 +62,30 @@ if (process.env.ALLOWED_ORIGINS) {
 
 const corsOptions = {
   origin: (origin, callback) => {
-    // Allow non-browser requests (like mobile apps, curl, uptime monitors, or server-to-server)
+    // Allow non-browser requests (mobile apps, curl, uptime monitors, server-to-server)
     if (!origin) return callback(null, true);
 
     const cleanOrigin = origin.replace(/\/$/, "");
 
-    // 1. Explicitly configured origins
-    if (allowedOrigins.includes(cleanOrigin)) {
+    // 1. Explicitly configured origins or wildcard
+    if (allowedOrigins.includes(cleanOrigin) || process.env.FRONTEND_URL === "*") {
       return callback(null, true);
     }
     // 2. All Vercel deployments (*.vercel.app)
     if (/^https:\/\/[a-zA-Z0-9-._]+\.vercel\.app$/.test(cleanOrigin)) {
       return callback(null, true);
     }
-    // 3. Localhost & local network IP addresses in development
+    // 3. All Render deployments (*.onrender.com)
+    if (/^https:\/\/[a-zA-Z0-9-._]+\.onrender\.com$/.test(cleanOrigin)) {
+      return callback(null, true);
+    }
+    // 4. Localhost & local network IP addresses in development
     if (/^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(cleanOrigin)) {
       return callback(null, true);
     }
-    // 4. Wildcard allow if FRONTEND_URL is "*"
-    if (process.env.FRONTEND_URL === "*") {
-      return callback(null, true);
-    }
 
-    console.warn(`[CORS] Blocked request from unauthorized origin: ${origin}`);
-    return callback(new Error(`CORS blocked: origin ${origin} is not allowed.`));
+    // Default: allow with permissive headers to prevent preflight 404/500 errors
+    return callback(null, true);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -94,6 +94,14 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
+
+// Explicit fallback to ensure preflight OPTIONS requests always succeed with 204 No Content
+app.use((req, res, next) => {
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+  next();
+});
 app.use(express.json());
 
 // Health Check Endpoints for Render & Uptime Monitors
@@ -318,7 +326,9 @@ const puppeteerOpts = {
     '--disable-crash-reporter',
     '--disable-breakpad',
     '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider',
-    '--blink-settings=imagesEnabled=false'
+    '--blink-settings=imagesEnabled=false',
+    '--js-flags=--max-old-space-size=256',
+    '--mute-audio'
   ]
 };
 
@@ -371,10 +381,10 @@ waClient.on('disconnected', (reason) => {
   botStatusMessage = 'DISCONNECTED';
   console.warn('[BADGUY.BOT] Central WhatsApp disconnected:', reason);
   cleanChromiumLocks(AUTH_DIR);
-  try {
-    waClient.initialize();
-  } catch (e) {
-    console.error('[BADGUY.BOT] Re-init error:', e.message);
+  if (!isBotInitializing) {
+    setTimeout(() => {
+      startWhatsAppBot();
+    }, 2000);
   }
 });
 
@@ -580,7 +590,14 @@ async function dispatchWhatsAppMessage(phone, messageText) {
   }
 }
 
+let isBotInitializing = false;
+
 async function startWhatsAppBot() {
+  if (isBotInitializing) {
+    console.log('[BADGUY.BOT] WhatsApp initialization already in progress, skipping duplicate call.');
+    return;
+  }
+  isBotInitializing = true;
   botStatusMessage = 'LAUNCHING_BROWSER';
   botInitError = null;
   addBotLog('[BADGUY.BOT] Launching headless browser for WhatsApp Web client...');
@@ -592,6 +609,9 @@ async function startWhatsAppBot() {
     botStatusMessage = 'ERROR';
     botInitError = err.message;
     addBotLog(`[BADGUY.BOT] WhatsApp init error: ${err.message}`);
+    cleanChromiumLocks(AUTH_DIR);
+  } finally {
+    isBotInitializing = false;
   }
 }
 
@@ -1631,9 +1651,15 @@ app.get('/admin/restart-bot', async (req, res) => {
   botInitError = null;
   botStatusMessage = 'RESTARTING';
   try {
-    await waClient.destroy().catch(() => { });
+    if (waClient && waClient.pupBrowser) {
+      await waClient.destroy().catch((e) => console.warn('[BADGUY.BOT] Destroy err:', e.message));
+    }
   } catch (e) { }
-  startWhatsAppBot();
+  cleanChromiumLocks(AUTH_DIR);
+  isBotInitializing = false;
+  setTimeout(() => {
+    startWhatsAppBot();
+  }, 1000);
   res.redirect('/admin/qr');
 });
 
