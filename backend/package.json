@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "node -e \"const p=require('puppeteer'); const fs=require('fs'); try { const x=p.executablePath(); if(fs.existsSync(x)){ console.log('[BUILD] Chrome already installed at:', x); process.exit(0); } } catch(e){} process.exit(1);\" || npx puppeteer browsers install chrome && node -e \"const p=require('puppeteer'); const fs=require('fs'); const x=p.executablePath(); console.log('[BUILD] Verified Chrome at:', x); if(!fs.existsSync(x)){ console.error('[BUILD ERROR] Chrome missing at:', x); process.exit(1); } console.log('[BUILD SUCCESS] Chrome verified.');\"",
+    "build": "node build.js",
     "dev": "node --watch server.js"
   },
   "dependencies": {
