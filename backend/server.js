@@ -263,8 +263,18 @@ function buildReminderMessage(debtor, bill) {
   let isWhatsAppReady = false;
   let PendingWhatsAppQueue = [];
   let botStatusMessage = 'INITIALIZING';
+  let botInitError = null;
   let latestQrDataUrl = null;
   let latestQR = null;
+  let botLogs = [];
+
+  function addBotLog(msg) {
+    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
+    const line = `[${time}] ${msg}`;
+    botLogs.push(line);
+    if (botLogs.length > 25) botLogs.shift();
+    console.log(line);
+  }
 
   // Cross-Platform Puppeteer Configuration
   // Ensure Chrome is installed in Puppeteer cache if not present
@@ -559,13 +569,21 @@ function buildReminderMessage(debtor, bill) {
     }
   }
 
-  try {
-    waClient.initialize().catch((err) => {
-      console.warn('[BADGUY.BOT] Central WhatsApp initialization warning:', err.message);
-    });
-  } catch (err) {
-    console.error('[BADGUY.BOT] WhatsApp init error:', err.message);
+  async function startWhatsAppBot() {
+    botStatusMessage = 'LAUNCHING_BROWSER';
+    botInitError = null;
+    addBotLog('[BADGUY.BOT] Launching headless browser for WhatsApp Web client...');
+    try {
+      await waClient.initialize();
+      addBotLog('[BADGUY.BOT] Client initialization initiated. Awaiting QR code or session connection...');
+    } catch (err) {
+      botStatusMessage = 'ERROR';
+      botInitError = err.message;
+      addBotLog(`[BADGUY.BOT] WhatsApp init error: ${err.message}`);
+    }
   }
+
+  startWhatsAppBot();
 
   process.on('unhandledRejection', (reason) => {
     console.warn('[BADGUY.BOT] Handled Rejection:', reason?.message || reason);
@@ -1501,36 +1519,110 @@ function buildReminderMessage(debtor, bill) {
     res.json({ whatsappOnline: Boolean(isBotReady || isWhatsAppReady) });
   });
 
-  // Expose a clean web route to view the scannable QR code image
+  // Expose a clean, live diagnostic web route to view the scannable QR code image
   app.get('/admin/qr', async (req, res) => {
-    if (!latestQR) {
+    const logsHtml = (botLogs.slice(-8) || [])
+      .map(line => `<div style="font-size: 11px; color: #888; margin-bottom: 3px; font-family: monospace;">${line}</div>`)
+      .join('');
+
+    // Case 1: Bot already connected
+    if (isBotReady || isWhatsAppReady) {
       return res.send(`
-        <div style="font-family: monospace; text-align: center; padding: 50px; background: #F4F1EA; color: #111;">
-          <h2>BADGUY. // WHATSAPP QR GATEWAY</h2>
-          <p style="color: #2D2D2D;">⏳ Bot is either already connected/authenticated or starting up.</p>
-          <p style="font-size: 12px;">If already scanned, you don't need this page. Refresh in 5 seconds if waiting for a new QR.</p>
-          <script>setTimeout(() => window.location.reload(), 5000);</script>
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #0A0D14; color: #10B981; padding: 40px; text-align: center; box-sizing: border-box;">
+          <div style="border: 3px solid #10B981; padding: 30px; background: #111827; border-radius: 8px; max-width: 500px; width: 100%;">
+            <h2 style="margin: 0 0 10px 0; color: #10B981;">BADGUY. // BOT ONLINE ✅</h2>
+            <p style="color: #94A3B8; font-size: 14px; margin-bottom: 20px;">WhatsApp Web is authenticated and ready to dispatch reminders.</p>
+            ${waClient.info?.wid?.user ? `<p style="font-size: 13px; color: #F59E0B; margin-bottom: 20px;">Connected Device: +${waClient.info.wid.user}</p>` : ''}
+            <div style="background: #030712; padding: 12px; border-radius: 6px; text-align: left; margin-bottom: 20px;">
+              <div style="color: #6B7280; font-size: 11px; margin-bottom: 6px; font-weight: bold;">RECENT SYSTEM LOGS:</div>
+              ${logsHtml}
+            </div>
+            <a href="/admin/restart-bot" style="display: inline-block; background: #EF4444; color: white; padding: 8px 16px; text-decoration: none; font-size: 12px; border-radius: 4px; font-weight: bold;">Force Reconnect / New QR</a>
+          </div>
         </div>
       `);
     }
 
-    try {
-      // Convert the text string into a clean, scannable PNG Data URL image
-      const qrDataUrl = await qrcode.toDataURL(latestQR);
-      res.send(`
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: monospace; background: #F4F1EA; color: #111;">
-          <h2 style="border-bottom: 2px solid #111; padding-bottom: 10px;">BADGUY. // WHATSAPP QR GATEWAY</h2>
-          <p>Scan this QR code using your spare WhatsApp mobile device:</p>
-          <div style="border: 4px solid #111; padding: 15px; background: white; box-shadow: 4px 4px 0px #2D2D2D; margin-top: 10px;">
-            <img src="${qrDataUrl}" alt="WhatsApp QR Code" style="width: 280px; height: 280px; display: block;" />
+    // Case 2: Initialization Error
+    if (botStatusMessage === 'ERROR' || botInitError) {
+      return res.send(`
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #1F1212; color: #EF4444; padding: 40px; text-align: center; box-sizing: border-box;">
+          <div style="border: 3px solid #EF4444; padding: 30px; background: #2B1818; border-radius: 8px; max-width: 550px; width: 100%;">
+            <h2 style="margin: 0 0 10px 0; color: #EF4444;">⚠️ BOT INITIALIZATION ERROR</h2>
+            <p style="color: #FCA5A5; font-size: 13px; margin-bottom: 15px;">${botInitError || 'Could not launch browser process.'}</p>
+            <div style="background: #110B0B; padding: 12px; border-radius: 6px; text-align: left; margin-bottom: 20px;">
+              <div style="color: #9CA3AF; font-size: 11px; margin-bottom: 6px; font-weight: bold;">LOG DETAILS:</div>
+              ${logsHtml}
+            </div>
+            <a href="/admin/restart-bot" style="display: inline-block; background: #EF4444; color: white; padding: 10px 20px; text-decoration: none; font-size: 13px; border-radius: 4px; font-weight: bold;">🔄 Retry Initialization</a>
           </div>
-          <p style="margin-top: 25px; font-size: 12px; color: #555;">This page auto-refreshes every 10 seconds.</p>
-          <script>setTimeout(() => window.location.reload(), 10000);</script>
         </div>
       `);
-    } catch (err) {
-      res.status(500).send('Error generating QR code image');
     }
+
+    // Case 3: QR Code available for scanning
+    if (latestQR || latestQrDataUrl) {
+      try {
+        const qrDataUrl = latestQrDataUrl || (await qrcode.toDataURL(latestQR));
+        return res.send(`
+          <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #F4F1EA; color: #111; padding: 30px; box-sizing: border-box;">
+            <div style="border: 4px solid #111; padding: 25px; background: white; box-shadow: 6px 6px 0px #2D2D2D; max-width: 440px; width: 100%; text-align: center;">
+              <h2 style="border-bottom: 2px solid #111; padding-bottom: 10px; margin-top: 0;">BADGUY. // WHATSAPP QR GATEWAY</h2>
+              <p style="font-size: 13px; color: #333; margin-bottom: 15px;">Scan this QR code using your spare WhatsApp mobile device:</p>
+              <div style="border: 3px solid #111; padding: 10px; background: white; display: inline-block; margin-bottom: 15px;">
+                <img src="${qrDataUrl}" alt="WhatsApp QR Code" style="width: 260px; height: 260px; display: block;" />
+              </div>
+              <div style="font-size: 11px; color: #666; margin-bottom: 15px;">Page auto-refreshes every 10 seconds.</div>
+              <div style="background: #F9F9F6; border: 1px solid #DDD; padding: 10px; border-radius: 4px; text-align: left; margin-bottom: 15px;">
+                <div style="color: #888; font-size: 10px; font-weight: bold; margin-bottom: 4px;">RECENT LOGS:</div>
+                ${logsHtml}
+              </div>
+              <a href="/admin/restart-bot" style="display: inline-block; background: #111; color: white; padding: 8px 16px; text-decoration: none; font-size: 12px; font-weight: bold;">🔄 Generate Fresh QR</a>
+            </div>
+            <script>setTimeout(() => window.location.reload(), 10000);</script>
+          </div>
+        `);
+      } catch (err) {
+        return res.status(500).send('Error rendering QR image: ' + err.message);
+      }
+    }
+
+    // Case 4: Still starting up / downloading Chrome / launching browser
+    return res.send(`
+      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #F4F1EA; color: #111; padding: 30px; box-sizing: border-box;">
+        <div style="border: 4px solid #111; padding: 30px; background: white; box-shadow: 6px 6px 0px #2D2D2D; max-width: 480px; width: 100%; text-align: center;">
+          <h2 style="border-bottom: 2px solid #111; padding-bottom: 10px; margin-top: 0;">BADGUY. // WHATSAPP QR GATEWAY</h2>
+          <div style="margin: 20px 0;">
+            <div style="font-size: 24px; margin-bottom: 8px;">⏳</div>
+            <div style="font-size: 14px; font-weight: bold; color: #2D2D2D;">Status: ${botStatusMessage}</div>
+            <p style="font-size: 12px; color: #666; margin-top: 8px;">Launching headless browser & initializing WhatsApp Web. QR code typically appears in 15–30 seconds.</p>
+          </div>
+          <div style="background: #F9F9F6; border: 1px solid #DDD; padding: 12px; border-radius: 4px; text-align: left; margin-bottom: 20px;">
+            <div style="color: #888; font-size: 10px; font-weight: bold; margin-bottom: 6px;">LIVE STARTUP LOGS:</div>
+            ${logsHtml}
+          </div>
+          <div style="font-size: 11px; color: #888; margin-bottom: 15px;">Auto-refreshing every 4 seconds...</div>
+          <a href="/admin/restart-bot" style="display: inline-block; background: #111; color: white; padding: 8px 16px; text-decoration: none; font-size: 12px; font-weight: bold;">🔄 Restart Bot Initialization</a>
+        </div>
+        <script>setTimeout(() => window.location.reload(), 4000);</script>
+      </div>
+    `);
+  });
+
+  // Manual Trigger to Restart WhatsApp Bot & Generate New QR Code
+  app.get('/admin/restart-bot', async (req, res) => {
+    addBotLog('[BADGUY.BOT] Manual restart triggered via /admin/restart-bot');
+    isBotReady = false;
+    isWhatsAppReady = false;
+    latestQR = null;
+    latestQrDataUrl = null;
+    botInitError = null;
+    botStatusMessage = 'RESTARTING';
+    try {
+      await waClient.destroy().catch(() => {});
+    } catch (e) {}
+    startWhatsAppBot();
+    res.redirect('/admin/qr');
   });
 
   // GET BOT STATUS & LIVE QR DATA URL
