@@ -20,7 +20,7 @@
     "puppeteer": "24.38.0",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
-    "whatsapp-web.js": "github:wwebjs/whatsapp-web.js"
+    "whatsapp-web.js": "git+https://github.com/wwebjs/whatsapp-web.js.git"
   },
   "engines": {
     "node": ">=18.0.0"

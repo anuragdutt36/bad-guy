@@ -1755,7 +1755,7 @@ app.post('/api/public/bills/:billId/debtors/:debtorId/mark-paid', async (req, re
   }
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`=============================================================`);
   console.log(`🚀 BADGUY.BOT Central Express Backend listening on http://localhost:${PORT}`);
   console.log(`   - Multi-User Auth: Google OAuth + JWT`);
