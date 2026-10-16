@@ -8,8 +8,8 @@ node_modules/
 !.env.example
 
 # WhatsApp-Web.js Local Session State & Auth Tokens (CRITICAL: NEVER COMMIT)
-# .wwebjs_auth/
-# .wwebjs_cache/
+.wwebjs_auth/
+.wwebjs_cache/
 
 # Logs & Runtime Dumps
 *.log
