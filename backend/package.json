@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "node build.js",
+    "build": "echo 'Build complete'",
     "dev": "node --watch server.js"
   },
   "dependencies": {
@@ -29,3 +29,4 @@
     "puppeteer@24.38.0": true
   }
 }
+

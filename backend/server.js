@@ -277,21 +277,49 @@ function addBotLog(msg) {
 }
 
 // --- PUPPETEER / CHROME CONFIGURATION ---
-const puppeteer = require('puppeteer');
+// On Render: uses system Chromium via PUPPETEER_EXECUTABLE_PATH env var
+// On local dev: uses Puppeteer's bundled Chrome from .puppeteer-cache
+function resolveChromePath() {
+  // 1. Explicit env var (set on Render dashboard)
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) {
+    const envPath = process.env.PUPPETEER_EXECUTABLE_PATH;
+    if (fs.existsSync(envPath)) {
+      console.log('[BADGUY.BOT] Using Chrome from PUPPETEER_EXECUTABLE_PATH:', envPath);
+      return envPath;
+    }
+    console.warn('[BADGUY.BOT] PUPPETEER_EXECUTABLE_PATH set but not found:', envPath);
+  }
 
-let chromePath;
-try {
-  chromePath = puppeteer.executablePath();
-  const exists = fs.existsSync(chromePath);
-  console.log('[BADGUY.BOT] Resolved Puppeteer Chrome path:', chromePath);
-  console.log('[BADGUY.BOT] Chrome executable exists:', exists);
-} catch (err) {
-  console.warn('[BADGUY.BOT] Warning: Could not resolve default Puppeteer Chrome path:', err.message);
+  // 2. Common Linux system Chromium paths (Render, Docker, etc.)
+  const systemPaths = ['/usr/bin/chromium-browser', '/usr/bin/chromium', '/usr/bin/google-chrome-stable'];
+  for (const p of systemPaths) {
+    if (fs.existsSync(p)) {
+      console.log('[BADGUY.BOT] Using system Chromium at:', p);
+      return p;
+    }
+  }
+
+  // 3. Puppeteer's bundled Chrome (local dev on macOS/Windows)
+  try {
+    const puppeteer = require('puppeteer');
+    const bundledPath = puppeteer.executablePath();
+    if (bundledPath && fs.existsSync(bundledPath)) {
+      console.log('[BADGUY.BOT] Using Puppeteer bundled Chrome at:', bundledPath);
+      return bundledPath;
+    }
+  } catch (e) {
+    // Puppeteer bundled browser not available
+  }
+
+  console.warn('[BADGUY.BOT] No Chrome executable found. WhatsApp bot may fail to start.');
+  return undefined;
 }
+
+const chromePath = resolveChromePath();
 
 const puppeteerOpts = {
   headless: true,
-  ...(chromePath && fs.existsSync(chromePath) ? { executablePath: chromePath } : {}),
+  ...(chromePath ? { executablePath: chromePath } : {}),
   args: [
     '--no-sandbox',
     '--disable-setuid-sandbox',
