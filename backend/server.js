@@ -286,10 +286,15 @@ function buildReminderMessage(debtor, bill) {
       console.log("[BADGUY.BOT] Chrome not detected in cache directory.");
     }
 
-    // 3. Fallback: Automatically download & install Chrome on startup if missing
+    // 3. Fallback: Automatically clean corrupted cache & download clean Chrome on startup
     try {
       const { execSync } = require("child_process");
-      console.log("[BADGUY.BOT] 📥 Downloading Chrome for Puppeteer into project cache...");
+      const cacheDir = path.join(__dirname, ".puppeteer-cache");
+      if (fs.existsSync(cacheDir)) {
+        console.log("[BADGUY.BOT] 🧹 Removing corrupted or incomplete .puppeteer-cache folder...");
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      }
+      console.log("[BADGUY.BOT] 📥 Downloading clean Chrome for Puppeteer into project cache...");
       execSync("npx puppeteer browsers install chrome", {
         cwd: __dirname,
         stdio: "inherit"
