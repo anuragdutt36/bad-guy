@@ -3,6 +3,7 @@ const cors = require('cors');
 const cron = require('node-cron');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const qrcode = require('qrcode');
@@ -264,24 +265,73 @@ function buildReminderMessage(debtor, bill) {
   let botStatusMessage = 'INITIALIZING';
   let latestQrDataUrl = null;
 
-  // Cross-platform Chrome auto-discovery (Windows, macOS, Linux)
-  const candidateChromePaths = [
-    process.env.PUPPETEER_EXECUTABLE_PATH,
-    // macOS
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Users/anuragdutt36/.cache/puppeteer/chrome/mac_arm-146.0.7680.31/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
-    // Windows
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe") : null,
-    process.env.PROGRAMFILES ? path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe") : null,
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    // Linux
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/chromium"
-  ].filter(Boolean);
+  // Robust Cross-Platform Chrome Auto-Discovery (Windows, macOS, Linux)
+  function resolveChromeExecutable() {
+    // 1. Explicit environment variable override
+    if (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH)) {
+      return process.env.PUPPETEER_EXECUTABLE_PATH;
+    }
+
+    // 2. Native Puppeteer managed browser resolution
+    try {
+      const puppeteer = require("puppeteer");
+      const pPath = puppeteer.executablePath();
+      if (pPath && fs.existsSync(pPath)) {
+        return pPath;
+      }
+    } catch (e) {}
+
+    // 3. Scan ~/.cache/puppeteer/chrome for any installed Chrome for Testing version
+    try {
+      const cacheDir = path.join(os.homedir(), ".cache", "puppeteer", "chrome");
+      if (fs.existsSync(cacheDir)) {
+        const versions = fs.readdirSync(cacheDir);
+        for (const ver of versions) {
+          const fullVer = path.join(cacheDir, ver);
+          if (fs.statSync(fullVer).isDirectory()) {
+            const candidates = [
+              path.join(fullVer, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+              path.join(fullVer, "chrome-mac-x64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+              path.join(fullVer, "chrome-win64", "chrome.exe"),
+              path.join(fullVer, "chrome-win32", "chrome.exe"),
+              path.join(fullVer, "chrome-linux64", "chrome")
+            ];
+            for (const cand of candidates) {
+              if (fs.existsSync(cand)) return cand;
+            }
+          }
+        }
+      }
+    } catch (e) {}
+
+    // 4. Standard System Installed Browsers (macOS, Windows, Linux)
+    const systemCandidates = [
+      // macOS
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      // Windows
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe") : null,
+      process.env.PROGRAMFILES ? path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe") : null,
+      process.env["PROGRAMFILES(X86)"] ? path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe") : null,
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+      // Linux
+      "/usr/bin/google-chrome-stable",
+      "/usr/bin/google-chrome",
+      "/usr/bin/chromium-browser",
+      "/usr/bin/chromium"
+    ].filter(Boolean);
+
+    for (const cand of systemCandidates) {
+      if (fs.existsSync(cand)) return cand;
+    }
+    return null;
+  }
 
   const puppeteerOpts = {
     headless: true,
@@ -296,11 +346,12 @@ function buildReminderMessage(debtor, bill) {
     ]
   };
 
-  for (const candidate of candidateChromePaths) {
-    if (fs.existsSync(candidate)) {
-      puppeteerOpts.executablePath = candidate;
-      break;
-    }
+  const detectedChrome = resolveChromeExecutable();
+  if (detectedChrome) {
+    puppeteerOpts.executablePath = detectedChrome;
+    console.log("[BADGUY.BOT] WhatsApp Bot linked to Chrome binary:", detectedChrome);
+  } else {
+    console.warn('[BADGUY.BOT] ⚠️ Chrome binary not found automatically. Run "npm run install:chrome" in /backend to auto-download.');
   }
 
   const waClient = new Client({
