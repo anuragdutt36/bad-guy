@@ -276,87 +276,39 @@ function addBotLog(msg) {
   console.log(line);
 }
 
-// Cross-Platform Puppeteer Configuration
-// Ensure Chrome is installed in Puppeteer cache if not present
-// try {
-//   const puppeteer = require("puppeteer");
-//   const pPath = puppeteer.executablePath();
-//   if (!pPath || !fs.existsSync(pPath)) {
-//     console.log("[BADGUY.BOT] Chrome not detected in cache. Running clean installation...");
-//     const { execSync } = require("child_process");
-//     execSync("npx puppeteer browsers install chrome", {
-//       cwd: __dirname,
-//       stdio: "inherit"
-//     });
-//   }
-// } catch (e) {
-//   try {
-//     const { execSync } = require("child_process");
-//     execSync("npx puppeteer browsers install chrome", {
-//       cwd: __dirname,
-//       stdio: "inherit"
-//     });
-//   } catch (installErr) {
-//     console.warn("[BADGUY.BOT] Chrome pre-check warning:", installErr.message);
-//   }
-// }
-
-// Standard Puppeteer options - NO custom executablePath override so Puppeteer uses default cache resolution
-// const puppeteerOpts = {
-//   headless: true,
-//   args: [
-//     "--no-sandbox",
-//     "--disable-setuid-sandbox",
-//     "--disable-dev-shm-usage",
-//     "--disable-accelerated-2d-canvas",
-//     "--no-first-run",
-//     "--no-zygote",
-//     "--disable-gpu"
-//   ]
-// };
-
-// console.log("[BADGUY.BOT] WhatsApp Bot launching with default Puppeteer browser settings.");
-
-// const waClient = new Client({
-//   authStrategy: new LocalAuth({
-//     dataPath: AUTH_DIR,
-//     clientId: "settle-os-central-business"
-//   }),
-//   puppeteer: puppeteerOpts
-// });
-
-
 // --- PUPPETEER / CHROME CONFIGURATION ---
-const puppeteer = require("puppeteer");
+const puppeteer = require('puppeteer');
 
-const chromePath = puppeteer.executablePath();
-
-console.log("[BADGUY.BOT] Puppeteer Chrome path:", chromePath);
-console.log(
-  "[BADGUY.BOT] Chrome executable exists:",
-  fs.existsSync(chromePath)
-);
+let chromePath;
+try {
+  chromePath = puppeteer.executablePath();
+  const exists = fs.existsSync(chromePath);
+  console.log('[BADGUY.BOT] Resolved Puppeteer Chrome path:', chromePath);
+  console.log('[BADGUY.BOT] Chrome executable exists:', exists);
+} catch (err) {
+  console.warn('[BADGUY.BOT] Warning: Could not resolve default Puppeteer Chrome path:', err.message);
+}
 
 const puppeteerOpts = {
   headless: true,
-  executablePath: chromePath,
+  ...(chromePath && fs.existsSync(chromePath) ? { executablePath: chromePath } : {}),
   args: [
-    "--no-sandbox",
-    "--disable-setuid-sandbox",
-    "--disable-dev-shm-usage",
-    "--disable-accelerated-2d-canvas",
-    "--no-first-run",
-    "--no-zygote",
-    "--disable-gpu"
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-accelerated-2d-canvas',
+    '--no-first-run',
+    '--no-zygote',
+    '--disable-gpu'
   ]
 };
 
-console.log("[BADGUY.BOT] Starting WhatsApp Web with Puppeteer.");
+console.log('[BADGUY.BOT] Starting WhatsApp Web with Puppeteer.');
 
 const waClient = new Client({
   authStrategy: new LocalAuth({
     dataPath: AUTH_DIR,
-    clientId: "settle-os-central-business"
+    clientId: 'settle-os-central-business'
   }),
   puppeteer: puppeteerOpts
 });
