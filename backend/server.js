@@ -9,7 +9,13 @@ const mongoose = require('mongoose');
 const qrcode = require('qrcode');
 const qrcodeTerminal = require('qrcode-terminal');
 const { OAuth2Client } = require('google-auth-library');
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestBaileysVersion
+} = require('@whiskeysockets/baileys');
+const pino = require('pino');
 require('dotenv').config();
 
 const nodemailer = require('nodemailer');
@@ -38,7 +44,7 @@ const Bill = require('./models/Bill');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
-const AUTH_DIR = path.join(__dirname, '.wwebjs_auth');
+const AUTH_DIR = path.join(__dirname, 'baileys_auth_info');
 const JWT_SECRET = process.env.JWT_SECRET || 'settle_os_badguy_super_secret_jwt_key_2026_xyz987';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
@@ -177,11 +183,9 @@ function authenticateToken(req, res, next) {
 // --- PHONE FORMATTER ---
 function formatToWhatsAppJid(rawPhone) {
   if (!rawPhone) return null;
-  let digits = String(rawPhone).replace(/[^0-9]/g, '');
-  if (digits.length === 10) {
-    digits = '91' + digits; // Default Indian +91 prefix
-  }
-  return `${digits}@c.us`;
+  const digits = cleanPhoneDigits(rawPhone).slice(-10);
+  if (!digits || digits.length !== 10) return null;
+  return `91${digits}@s.whatsapp.net`;
 }
 
 function cleanPhoneDigits(rawPhone) {
@@ -266,7 +270,7 @@ function buildReminderMessage(debtor, bill) {
   return buildEscalationMessage(bill, debtor);
 }
 
-// --- CENTRALIZED WHATSAPP BUSINESS BOT (TERMINAL-ONLY QR) ---
+// --- CENTRALIZED BAILEYS WHATSAPP BUSINESS BOT ---
 let isBotReady = false;
 let isWhatsAppReady = false;
 let PendingWhatsAppQueue = [];
@@ -275,6 +279,8 @@ let botInitError = null;
 let latestQrDataUrl = null;
 let latestQR = null;
 let botLogs = [];
+let sock = null;
+let isBotInitializing = false;
 
 function addBotLog(msg) {
   const time = new Date().toLocaleTimeString('en-US', { hour12: false });
@@ -284,313 +290,28 @@ function addBotLog(msg) {
   console.log(line);
 }
 
-// --- STALE CHROMIUM LOCK CLEANER ---
-function cleanChromiumLocks(dir) {
-  if (!fs.existsSync(dir)) return;
-  try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        cleanChromiumLocks(fullPath);
-      } else if (entry.name.includes('SingletonLock') || entry.name.includes('SingletonCookie') || entry.name.includes('SingletonSocket')) {
-        try {
-          fs.unlinkSync(fullPath);
-          console.log(`[BADGUY.BOT] Removed stale lock: ${fullPath}`);
-        } catch (e) {
-          console.warn(`[BADGUY.BOT] Could not remove lock ${fullPath}:`, e.message);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn(`[BADGUY.BOT] Error cleaning locks in ${dir}:`, err.message);
-  }
-}
-
-// Clean any leftover profile locks before initializing
-cleanChromiumLocks(AUTH_DIR);
-
-// --- PUPPETEER / CHROME CONFIGURATION ---
-const puppeteerOpts = {
-  headless: true,
-  executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || (process.platform === 'darwin' && !fs.existsSync('/usr/bin/chromium') ? undefined : '/usr/bin/chromium'),
-  protocolTimeout: 120000,
-  timeout: 120000,
-  args: [
-    '--no-sandbox',
-    '--disable-setuid-sandbox',
-    '--disable-dev-shm-usage',
-    '--disable-gpu',
-    '--no-first-run',
-    '--disable-extensions',
-    '--disable-crash-reporter',
-    '--disable-breakpad',
-    '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider',
-    '--blink-settings=imagesEnabled=false',
-    '--js-flags=--max-old-space-size=256',
-    '--mute-audio'
-  ]
-};
-
-console.log('[BADGUY.BOT] Starting WhatsApp Web with Puppeteer.');
-
-const waClient = new Client({
-  authStrategy: new LocalAuth({
-    dataPath: AUTH_DIR,
-    clientId: 'settle-os-central-business'
-  }),
-  authTimeoutMs: 120000,
-  qrMaxRetries: 10,
-  puppeteer: puppeteerOpts
-});
-
-
-// Windows & macOS friendly QR code renderer ({ small: true } renders cleanly on PowerShell & CMD)
-waClient.on("qr", async (qr) => {
-  latestQR = qr;
-  try { latestQrDataUrl = await qrcode.toDataURL(qr); } catch (e) { }
-  isBotReady = false;
-  isWhatsAppReady = false;
-  botStatusMessage = "AWAITING_ADMIN_SCAN";
-  console.log("\n=============================================================");
-  console.log("[BADGUY.BOT] SCAN THIS QR CODE WITH YOUR WHATSAPP:");
-  console.log("=============================================================\n");
-  console.log("[BADGUY.BOT] New QR code generated. View it at your /admin/qr route.");
-  qrcodeTerminal.generate(qr, { small: true });
-});
-
-waClient.on('authenticated', () => {
-  botStatusMessage = 'AUTHENTICATING';
-  console.log('[BADGUY.BOT] Central WhatsApp Business authenticated via LocalAuth.');
-});
-
-waClient.on('ready', () => {
-  isBotReady = true;
-  isWhatsAppReady = true;
-  botStatusMessage = 'CONNECTED';
-  console.log('=============================================================');
-  console.log('✅ [BADGUY.BOT] Central WhatsApp Business Bot is ONLINE!');
-  console.log('[BADGUY.BOT] WhatsApp client is ready and authenticated!');
-  console.log('   Ready to dispatch personalized reminders for all users.');
-  console.log('=============================================================');
-});
-
-waClient.on('disconnected', (reason) => {
-  isBotReady = false;
-  isWhatsAppReady = false;
-  botStatusMessage = 'DISCONNECTED';
-  console.warn('[BADGUY.BOT] Central WhatsApp disconnected:', reason);
-  cleanChromiumLocks(AUTH_DIR);
-  if (!isBotInitializing) {
-    setTimeout(() => {
-      startWhatsAppBot();
-    }, 2000);
-  }
-});
-
-// --- TWO-WAY INBOUND WHATSAPP REPLY ENGINE ---
-waClient.on('message', async (msg) => {
-  try {
-    const fromJid = msg.from;
-    const rawBody = (msg.body || '').trim();
-    const textBody = rawBody.toUpperCase();
-    const senderDigits = fromJid.replace(/[^0-9]/g, '');
-    const baseUrl = FRONTEND_URL;
-
-    // =========================================================================
-    // CASE B: PAYER REPLIES "CONFIRM ..." OR "REJECT ..."
-    // =========================================================================
-    const isPayerConfirm = textBody.startsWith('CONFIRM') || textBody === 'YES' || textBody.startsWith('YES ');
-    const isPayerReject = textBody.startsWith('REJECT') || textBody === 'NO' || textBody.startsWith('NO ');
-
-    if (isPayerConfirm || isPayerReject) {
-      let foundBill = null;
-      let targetDebtor = null;
-
-      if (isMongoConnected) {
-        const bills = await Bill.find({ 'debtors.status': 'claimed_paid' });
-        for (const b of bills) {
-          const pDigits = cleanPhoneDigits(b.payerPhone);
-          if (pDigits && pDigits.slice(-10) === senderDigits.slice(-10)) {
-            for (const d of b.debtors) {
-              if (d.status === 'claimed_paid') {
-                if (textBody.includes(d.name.trim().toUpperCase()) || !targetDebtor) {
-                  foundBill = b;
-                  targetDebtor = d;
-                  if (textBody.includes(d.name.trim().toUpperCase())) break;
-                }
-              }
-            }
-            if (foundBill && targetDebtor) break;
-          }
-        }
-      } else {
-        for (const b of memoryDb.bills.values()) {
-          const pDigits = cleanPhoneDigits(b.payerPhone);
-          if (pDigits && pDigits.slice(-10) === senderDigits.slice(-10)) {
-            for (const d of b.debtors) {
-              if (d.status === 'claimed_paid') {
-                if (textBody.includes(d.name.trim().toUpperCase()) || !targetDebtor) {
-                  foundBill = b;
-                  targetDebtor = d;
-                  if (textBody.includes(d.name.trim().toUpperCase())) break;
-                }
-              }
-            }
-            if (foundBill && targetDebtor) break;
-          }
-        }
-      }
-
-      if (foundBill && targetDebtor) {
-        if (isPayerConfirm) {
-          targetDebtor.status = 'paid';
-          targetDebtor.utrNote = `Confirmed by ${foundBill.payerName} via WhatsApp`;
-          if (isMongoConnected) await foundBill.save();
-
-          console.log(`[PAYER CONFIRM] ${foundBill.payerName} confirmed payment for ${targetDebtor.name} on "${foundBill.title}"`);
-
-          // Reply to Payer
-          await msg.reply(
-            `🎉 Confirmed! *${targetDebtor.name}*'s share of ₹${targetDebtor.amount} for *${foundBill.title}* is now marked SETTLED.`
-          );
-
-          // Message the Debtor
-          await dispatchWhatsAppMessage(
-            targetDebtor.phone,
-            `🎉 *Payment Verified!* *${foundBill.payerName}* confirmed receiving your ₹${targetDebtor.amount} for *${foundBill.title}*. You're all settled up! 🤝`
-          ).catch((e) => console.error('[NOTIFY DEBTOR ERROR]', e.message));
-
-          return;
-        }
-
-        if (isPayerReject) {
-          targetDebtor.status = 'unpaid';
-          targetDebtor.utrNote = `Payment claim rejected by ${foundBill.payerName} via WhatsApp`;
-          if (isMongoConnected) await foundBill.save();
-
-          console.log(`[PAYER REJECT] ${foundBill.payerName} rejected payment for ${targetDebtor.name} on "${foundBill.title}"`);
-
-          // Reply to Payer
-          await msg.reply(
-            `⚠️ Got it. Marked *${targetDebtor.name}* back to UNPAID and resumed daily reminders.`
-          );
-
-          // Message the Debtor
-          await dispatchWhatsAppMessage(
-            targetDebtor.phone,
-            `⚠️ *Payment Not Found:* *${foundBill.payerName}* checked their bank account and hasn't received ₹${targetDebtor.amount} for *${foundBill.title}* yet. Daily reminders remain active.`
-          ).catch((e) => console.error('[NOTIFY DEBTOR ERROR]', e.message));
-
-          return;
-        }
-      }
-    }
-
-    // =========================================================================
-    // CASE A: DEBTOR REPLIES "PAID" (or "paid", "done", "sent")
-    // =========================================================================
-    const isDebtorPaid =
-      textBody === 'PAID' ||
-      textBody.startsWith('PAID') ||
-      textBody === 'DONE' ||
-      textBody === 'SENT' ||
-      textBody.includes('PAID');
-
-    if (isDebtorPaid) {
-      let matchedBill = null;
-      let matchedDebtor = null;
-
-      if (isMongoConnected) {
-        const bills = await Bill.find({ 'debtors.status': 'unpaid' });
-        for (const bill of bills) {
-          for (const debtor of bill.debtors) {
-            const dDigits = cleanPhoneDigits(debtor.phone);
-            if (dDigits.slice(-10) === senderDigits.slice(-10) && debtor.status === 'unpaid') {
-              matchedBill = bill;
-              matchedDebtor = debtor;
-              break;
-            }
-          }
-          if (matchedBill) break;
-        }
-      } else {
-        for (const bill of memoryDb.bills.values()) {
-          for (const debtor of bill.debtors) {
-            const dDigits = cleanPhoneDigits(debtor.phone);
-            if (dDigits.slice(-10) === senderDigits.slice(-10) && debtor.status === 'unpaid') {
-              matchedBill = bill;
-              matchedDebtor = debtor;
-              break;
-            }
-          }
-          if (matchedBill) break;
-        }
-      }
-
-      if (matchedBill && matchedDebtor) {
-        // ENFORCE SETTLEMENT MODE
-        if (matchedBill.settlementMode === 'website_login') {
-          console.log(`[SETTLEMENT MODE ENFORCEMENT] ${matchedDebtor.name} replied PAID, but bill "${matchedBill.title}" requires website confirmation`);
-          const bId = matchedBill._id ? matchedBill._id.toString() : (matchedBill.id || '');
-          const dId = matchedDebtor._id ? matchedDebtor._id.toString() : (matchedDebtor.id || '');
-          const portalPayUrl = `${baseUrl}/pay/${bId}/${dId}`;
-          await msg.reply(
-            `🌐 *Website Confirmation Required:* For *${matchedBill.title}*, *${matchedBill.payerName}* requires you to confirm payment on the website.\n\nPlease log in here to view your bill receipt & click "I Have Paid": ${portalPayUrl}`
-          );
-          return;
-        }
-
-        // If settlementMode === 'whatsapp_reply':
-        matchedDebtor.status = 'claimed_paid';
-        matchedDebtor.utrNote = `Replied "${rawBody}" via WhatsApp Chat`;
-        if (isMongoConnected) await matchedBill.save();
-
-        console.log(`[DEBTOR PAID REPLY] ${matchedDebtor.name} replied PAID for "${matchedBill.title}"`);
-
-        // Reply to the friend confirming their reminders are paused
-        await msg.reply(
-          `✅ Got it, *${matchedDebtor.name}*! I've paused your reminders for *${matchedBill.title}* (₹${matchedDebtor.amount}) and notified *${matchedBill.payerName}* to confirm receipt.`
-        );
-
-        // Immediately send WhatsApp alert to bill.payerPhone to verify their bank balance
-        if (matchedBill.payerPhone) {
-          const payerAlertText =
-            `🔔 *Payment Claimed!*\n` +
-            `*${matchedDebtor.name}* just replied *PAID* for *${matchedBill.title}* (₹${matchedDebtor.amount}).\n\n` +
-            `Please check your UPI/Bank app:\n` +
-            `✅ Reply *CONFIRM ${matchedDebtor.name}* to mark settled\n` +
-            `❌ Reply *REJECT ${matchedDebtor.name}* to resume their daily reminders\n` +
-            `🔗 Or verify on dashboard: ${baseUrl}`;
-
-          await dispatchWhatsAppMessage(matchedBill.payerPhone, payerAlertText).catch((e) =>
-            console.error('[NOTIFY PAYER ERROR]', e.message)
-          );
-        }
-      }
-    }
-  } catch (err) {
-    console.error('[BADGUY.BOT] Inbound message error:', err.message);
-  }
-});
-
-async function dispatchWhatsAppMessage(phone, messageText) {
-  if (!isBotReady) {
-    console.log(`[DISPATCH SIMULATED (BOT NOT CONNECTED)] To: ${phone}\n${messageText}`);
+// --- UNIFIED SEND WHATSAPP MESSAGE HELPER ---
+async function sendWhatsAppMessage(phone10Digit, text) {
+  if (!sock || !isWhatsAppReady) {
+    console.log(`[DISPATCH SIMULATED (BOT NOT CONNECTED)] To: ${phone10Digit}\n${text}`);
     return { success: false, note: 'WhatsApp Bot not connected yet' };
   }
-  const jid = formatToWhatsAppJid(phone);
-  if (!jid) throw new Error('Invalid phone number');
+  const cleanPhone = cleanPhoneDigits(phone10Digit).slice(-10);
+  if (!cleanPhone || cleanPhone.length !== 10) {
+    throw new Error(`Invalid 10-digit phone number: ${phone10Digit}`);
+  }
+  const jid = `91${cleanPhone}@s.whatsapp.net`;
   try {
-    await waClient.sendMessage(jid, messageText);
-    return { success: true, jid };
+    const result = await sock.sendMessage(jid, { text });
+    return { success: true, jid, result };
   } catch (err) {
     console.warn(`[BADGUY.BOT] WhatsApp dispatch to ${jid} warning: ${err.message}`);
     return { success: false, error: err.message };
   }
 }
 
-let isBotInitializing = false;
+// Alias for backwards compatibility across internal code
+const dispatchWhatsAppMessage = sendWhatsAppMessage;
 
 async function startWhatsAppBot() {
   if (isBotInitializing) {
@@ -598,18 +319,305 @@ async function startWhatsAppBot() {
     return;
   }
   isBotInitializing = true;
-  botStatusMessage = 'LAUNCHING_BROWSER';
+  botStatusMessage = 'CONNECTING';
   botInitError = null;
-  addBotLog('[BADGUY.BOT] Launching headless browser for WhatsApp Web client...');
-  cleanChromiumLocks(AUTH_DIR);
+  addBotLog('[BADGUY.BOT] Initializing Baileys WhatsApp client (pure Node.js)...');
+
   try {
-    await waClient.initialize();
-    addBotLog('[BADGUY.BOT] Client initialization initiated. Awaiting QR code or session connection...');
+    if (!fs.existsSync(AUTH_DIR)) {
+      fs.mkdirSync(AUTH_DIR, { recursive: true });
+    }
+
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({
+      version: [2, 3000, 1015901307],
+      isLatest: false
+    }));
+
+    addBotLog(`[BADGUY.BOT] Baileys version: v${version.join('.')}, isLatest: ${isLatest}`);
+
+    if (sock) {
+      try {
+        sock.ev.removeAllListeners('connection.update');
+        sock.ev.removeAllListeners('creds.update');
+        sock.ev.removeAllListeners('messages.upsert');
+      } catch (e) { }
+    }
+
+    sock = makeWASocket({
+      version,
+      logger: pino({ level: 'silent' }),
+      auth: state,
+      printQRInTerminal: false,
+      browser: ['Badguy Bot', 'Chrome', '1.0.0'],
+      syncFullHistory: false
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        latestQR = qr;
+        try {
+          latestQrDataUrl = await qrcode.toDataURL(qr);
+        } catch (e) { }
+        isBotReady = false;
+        isWhatsAppReady = false;
+        botStatusMessage = 'AWAITING_ADMIN_SCAN';
+        console.log('\n=============================================================');
+        console.log('[BADGUY.BOT] SCAN THIS QR CODE WITH YOUR WHATSAPP:');
+        console.log('=============================================================\n');
+        console.log('[BADGUY.BOT] New QR code generated. View it at your /admin/qr route.');
+        try {
+          qrcodeTerminal.generate(qr, { small: true });
+        } catch (e) { }
+      }
+
+      if (connection === 'open') {
+        isBotReady = true;
+        isWhatsAppReady = true;
+        latestQR = null;
+        latestQrDataUrl = null;
+        botStatusMessage = 'CONNECTED';
+        console.log('=============================================================');
+        console.log('✅ [BADGUY.BOT] Baileys WhatsApp Socket Connected & Ready!');
+        console.log('=============================================================');
+        addBotLog('✅ [BADGUY.BOT] Baileys WhatsApp Socket Connected & Ready!');
+      } else if (connection === 'close') {
+        isBotReady = false;
+        isWhatsAppReady = false;
+        botStatusMessage = 'DISCONNECTED';
+
+        const statusCode = lastDisconnect?.error?.output?.statusCode;
+        const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+        console.warn(`[BADGUY.BOT] Baileys connection closed (status: ${statusCode}). Reconnect: ${shouldReconnect}`);
+        addBotLog(`[BADGUY.BOT] Disconnected (status: ${statusCode}). Reconnect: ${shouldReconnect}`);
+
+        if (shouldReconnect) {
+          setTimeout(() => {
+            startWhatsAppBot();
+          }, 3000);
+        } else {
+          console.warn('[BADGUY.BOT] Logged out from WhatsApp. Clear baileys_auth_info and restart.');
+          addBotLog('[BADGUY.BOT] Logged out from WhatsApp.');
+        }
+      }
+    });
+
+    // --- TWO-WAY INBOUND WHATSAPP REPLY ENGINE ---
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      try {
+        if (!messages || !Array.isArray(messages)) return;
+        for (const msg of messages) {
+          if (!msg.message || msg.key.fromMe) continue;
+
+          const remoteJid = msg.key.remoteJid;
+          if (!remoteJid || remoteJid === 'status@broadcast') continue;
+
+          const rawBody = (
+            msg.message?.conversation ||
+            msg.message?.extendedTextMessage?.text ||
+            ''
+          ).trim();
+          if (!rawBody) continue;
+
+          const textBody = rawBody.toUpperCase();
+          const senderDigits = remoteJid.replace(/[^0-9]/g, '');
+          const baseUrl = FRONTEND_URL;
+
+          const replySender = async (replyText) => {
+            try {
+              await sock.sendMessage(remoteJid, { text: replyText }, { quoted: msg });
+            } catch (replyErr) {
+              console.error('[BADGUY.BOT] Error sending reply to', remoteJid, replyErr.message);
+            }
+          };
+
+          // =========================================================================
+          // CASE B: PAYER REPLIES "CONFIRM ..." OR "REJECT ..."
+          // =========================================================================
+          const isPayerConfirm = textBody.startsWith('CONFIRM') || textBody === 'YES' || textBody.startsWith('YES ');
+          const isPayerReject = textBody.startsWith('REJECT') || textBody === 'NO' || textBody.startsWith('NO ');
+
+          if (isPayerConfirm || isPayerReject) {
+            let foundBill = null;
+            let targetDebtor = null;
+
+            if (isMongoConnected) {
+              const bills = await Bill.find({ 'debtors.status': 'claimed_paid' });
+              for (const b of bills) {
+                const pDigits = cleanPhoneDigits(b.payerPhone);
+                if (pDigits && pDigits.slice(-10) === senderDigits.slice(-10)) {
+                  for (const d of b.debtors) {
+                    if (d.status === 'claimed_paid') {
+                      if (textBody.includes(d.name.trim().toUpperCase()) || !targetDebtor) {
+                        foundBill = b;
+                        targetDebtor = d;
+                        if (textBody.includes(d.name.trim().toUpperCase())) break;
+                      }
+                    }
+                  }
+                  if (foundBill && targetDebtor) break;
+                }
+              }
+            } else {
+              for (const b of memoryDb.bills.values()) {
+                const pDigits = cleanPhoneDigits(b.payerPhone);
+                if (pDigits && pDigits.slice(-10) === senderDigits.slice(-10)) {
+                  for (const d of b.debtors) {
+                    if (d.status === 'claimed_paid') {
+                      if (textBody.includes(d.name.trim().toUpperCase()) || !targetDebtor) {
+                        foundBill = b;
+                        targetDebtor = d;
+                        if (textBody.includes(d.name.trim().toUpperCase())) break;
+                      }
+                    }
+                  }
+                  if (foundBill && targetDebtor) break;
+                }
+              }
+            }
+
+            if (foundBill && targetDebtor) {
+              if (isPayerConfirm) {
+                targetDebtor.status = 'paid';
+                targetDebtor.utrNote = `Confirmed by ${foundBill.payerName} via WhatsApp`;
+                if (isMongoConnected) await foundBill.save();
+
+                console.log(`[PAYER CONFIRM] ${foundBill.payerName} confirmed payment for ${targetDebtor.name} on "${foundBill.title}"`);
+
+                // Reply to Payer
+                await replySender(
+                  `🎉 Confirmed! *${targetDebtor.name}*'s share of ₹${targetDebtor.amount} for *${foundBill.title}* is now marked SETTLED.`
+                );
+
+                // Message the Debtor
+                await sendWhatsAppMessage(
+                  targetDebtor.phone,
+                  `🎉 *Payment Verified!* *${foundBill.payerName}* confirmed receiving your ₹${targetDebtor.amount} for *${foundBill.title}*. You're all settled up! 🤝`
+                ).catch((e) => console.error('[NOTIFY DEBTOR ERROR]', e.message));
+
+                return;
+              }
+
+              if (isPayerReject) {
+                targetDebtor.status = 'unpaid';
+                targetDebtor.utrNote = `Payment claim rejected by ${foundBill.payerName} via WhatsApp`;
+                if (isMongoConnected) await foundBill.save();
+
+                console.log(`[PAYER REJECT] ${foundBill.payerName} rejected payment for ${targetDebtor.name} on "${foundBill.title}"`);
+
+                // Reply to Payer
+                await replySender(
+                  `⚠️ Got it. Marked *${targetDebtor.name}* back to UNPAID and resumed daily reminders.`
+                );
+
+                // Message the Debtor
+                await sendWhatsAppMessage(
+                  targetDebtor.phone,
+                  `⚠️ *Payment Not Found:* *${foundBill.payerName}* checked their bank account and hasn't received ₹${targetDebtor.amount} for *${foundBill.title}* yet. Daily reminders remain active.`
+                ).catch((e) => console.error('[NOTIFY DEBTOR ERROR]', e.message));
+
+                return;
+              }
+            }
+          }
+
+          // =========================================================================
+          // CASE A: DEBTOR REPLIES "PAID" (or "paid", "done", "sent")
+          // =========================================================================
+          const isDebtorPaid =
+            textBody === 'PAID' ||
+            textBody.startsWith('PAID') ||
+            textBody === 'DONE' ||
+            textBody === 'SENT' ||
+            textBody.includes('PAID');
+
+          if (isDebtorPaid) {
+            let matchedBill = null;
+            let matchedDebtor = null;
+
+            if (isMongoConnected) {
+              const bills = await Bill.find({ 'debtors.status': 'unpaid' });
+              for (const bill of bills) {
+                for (const debtor of bill.debtors) {
+                  const dDigits = cleanPhoneDigits(debtor.phone);
+                  if (dDigits.slice(-10) === senderDigits.slice(-10) && debtor.status === 'unpaid') {
+                    matchedBill = bill;
+                    matchedDebtor = debtor;
+                    break;
+                  }
+                }
+                if (matchedBill) break;
+              }
+            } else {
+              for (const bill of memoryDb.bills.values()) {
+                for (const debtor of bill.debtors) {
+                  const dDigits = cleanPhoneDigits(debtor.phone);
+                  if (dDigits.slice(-10) === senderDigits.slice(-10) && debtor.status === 'unpaid') {
+                    matchedBill = bill;
+                    matchedDebtor = debtor;
+                    break;
+                  }
+                }
+                if (matchedBill) break;
+              }
+            }
+
+            if (matchedBill && matchedDebtor) {
+              // ENFORCE SETTLEMENT MODE
+              if (matchedBill.settlementMode === 'website_login') {
+                console.log(`[SETTLEMENT MODE ENFORCEMENT] ${matchedDebtor.name} replied PAID, but bill "${matchedBill.title}" requires website confirmation`);
+                const bId = matchedBill._id ? matchedBill._id.toString() : (matchedBill.id || '');
+                const dId = matchedDebtor._id ? matchedDebtor._id.toString() : (matchedDebtor.id || '');
+                const portalPayUrl = `${baseUrl}/pay/${bId}/${dId}`;
+                await replySender(
+                  `🌐 *Website Confirmation Required:* For *${matchedBill.title}*, *${matchedBill.payerName}* requires you to confirm payment on the website.\n\nPlease log in here to view your bill receipt & click "I Have Paid": ${portalPayUrl}`
+                );
+                return;
+              }
+
+              // If settlementMode === 'whatsapp_reply':
+              matchedDebtor.status = 'claimed_paid';
+              matchedDebtor.utrNote = `Replied "${rawBody}" via WhatsApp Chat`;
+              if (isMongoConnected) await matchedBill.save();
+
+              console.log(`[DEBTOR PAID REPLY] ${matchedDebtor.name} replied PAID for "${matchedBill.title}"`);
+
+              // Reply to the friend confirming their reminders are paused
+              await replySender(
+                `✅ Got it, *${matchedDebtor.name}*! I've paused your reminders for *${matchedBill.title}* (₹${matchedDebtor.amount}) and notified *${matchedBill.payerName}* to confirm receipt.`
+              );
+
+              // Immediately send WhatsApp alert to bill.payerPhone to verify their bank balance
+              if (matchedBill.payerPhone) {
+                const payerAlertText =
+                  `🔔 *Payment Claimed!*\n` +
+                  `*${matchedDebtor.name}* just replied *PAID* for *${matchedBill.title}* (₹${matchedDebtor.amount}).\n\n` +
+                  `Please check your UPI/Bank app:\n` +
+                  `✅ Reply *CONFIRM ${matchedDebtor.name}* to mark settled\n` +
+                  `❌ Reply *REJECT ${matchedDebtor.name}* to resume their daily reminders\n` +
+                  `🔗 Or verify on dashboard: ${baseUrl}`;
+
+                await sendWhatsAppMessage(matchedBill.payerPhone, payerAlertText).catch((e) =>
+                  console.error('[NOTIFY PAYER ERROR]', e.message)
+                );
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error('[BADGUY.BOT] Inbound message error:', err.message);
+      }
+    });
+
   } catch (err) {
     botStatusMessage = 'ERROR';
     botInitError = err.message;
     addBotLog(`[BADGUY.BOT] WhatsApp init error: ${err.message}`);
-    cleanChromiumLocks(AUTH_DIR);
+    console.error('[BADGUY.BOT] WhatsApp init error:', err);
   } finally {
     isBotInitializing = false;
   }
@@ -638,7 +646,7 @@ async function runDailyEscalationBatch() {
 
           const msg = buildReminderMessage(debtor, bill);
           try {
-            await dispatchWhatsAppMessage(debtor.phone, msg);
+            await sendWhatsAppMessage(debtor.phone, msg);
             dispatchedCount++;
           } catch (err) {
             console.error(`[CRON ERROR] Failed for ${debtor.name}:`, err.message);
@@ -654,7 +662,7 @@ async function runDailyEscalationBatch() {
           debtor.daysPending = (debtor.daysPending || 1) + 1;
           debtor.lastNotifiedAt = new Date();
           const msg = buildReminderMessage(debtor, bill);
-          await dispatchWhatsAppMessage(debtor.phone, msg).catch(() => { });
+          await sendWhatsAppMessage(debtor.phone, msg).catch(() => { });
           dispatchedCount++;
         }
       }
@@ -913,7 +921,6 @@ app.post('/api/auth/send-whatsapp-otp', authenticateToken, async (req, res) => {
       `[WHATSAPP OTP GENERATED] OTP generated for +91${phone} (${req.user.name})`
     );
 
-    const whatsappClient = waClient;
     const isReady = Boolean(isBotReady || isWhatsAppReady);
 
     if (!isReady) {
@@ -923,7 +930,10 @@ app.post('/api/auth/send-whatsapp-otp', authenticateToken, async (req, res) => {
     }
 
     try {
-      await whatsappClient.sendMessage(`91${phone}@c.us`, otpMessage);
+      const sendRes = await sendWhatsAppMessage(phone, otpMessage);
+      if (!sendRes.success) {
+        throw new Error(sendRes.error || sendRes.note || 'Failed to dispatch WhatsApp message');
+      }
       console.log(`[WHATSAPP OTP DISPATCHED] Successfully sent OTP ${otpCode} to WhatsApp +91${phone}`);
       return res.json({
         success: true,
@@ -1272,7 +1282,7 @@ app.post('/api/bills', authenticateToken, async (req, res) => {
     // Immediately dispatch personalized Day 1 WhatsApp alert from central bot
     for (const debtor of createdBill.debtors) {
       const msg = buildReminderMessage(debtor, createdBill);
-      dispatchWhatsAppMessage(debtor.phone, msg).catch((err) => {
+      sendWhatsAppMessage(debtor.phone, msg).catch((err) => {
         console.error(`[DISPATCH ERROR] Failed for ${debtor.name}:`, err.message);
       });
     }
@@ -1331,7 +1341,7 @@ app.post('/api/nudge', authenticateToken, async (req, res) => {
     if (isMongoConnected) await bill.save();
 
     const msg = buildReminderMessage(debtor, bill);
-    await dispatchWhatsAppMessage(debtor.phone, msg);
+    await sendWhatsAppMessage(debtor.phone, msg);
 
     res.json({
       success: true,
@@ -1500,7 +1510,7 @@ app.patch('/api/bills/:billId/debtors/:debtorId/claim-paid', authenticateToken, 
 
     console.log(`[DEBTOR CLAIM PAID VIA WEB] ${debtor.name} claimed paid ₹${debtor.amount} for "${bill.title}"`);
 
-    // Automatically send an instant WhatsApp message via whatsapp-web.js to the bill creator's phone number (bill.payerPhone)
+    // Automatically send an instant WhatsApp message to the bill creator's phone number (bill.payerPhone)
     const baseUrl = FRONTEND_URL;
     if (bill.payerPhone) {
       const payerAlertText =
@@ -1508,7 +1518,7 @@ app.patch('/api/bills/:billId/debtors/:debtorId/claim-paid', authenticateToken, 
         `*${debtor.name}* just logged in and marked ₹${debtor.amount} as PAID for *${bill.title}*.\n\n` +
         `Check your bank/UPI app and confirm it on your dashboard:\n${baseUrl}`;
 
-      dispatchWhatsAppMessage(bill.payerPhone, payerAlertText).catch((e) =>
+      sendWhatsAppMessage(bill.payerPhone, payerAlertText).catch((e) =>
         console.error('[NOTIFY PAYER CLAIM ERROR]', e.message)
       );
     }
@@ -1557,14 +1567,16 @@ app.get('/admin/qr', async (req, res) => {
     .map(line => `<div style="font-size: 11px; color: #888; margin-bottom: 3px; font-family: monospace;">${line}</div>`)
     .join('');
 
+  const connectedUser = sock?.user?.id ? sock.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
+
   // Case 1: Bot already connected
   if (isBotReady || isWhatsAppReady) {
     return res.send(`
         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #0A0D14; color: #10B981; padding: 40px; text-align: center; box-sizing: border-box;">
           <div style="border: 3px solid #10B981; padding: 30px; background: #111827; border-radius: 8px; max-width: 500px; width: 100%;">
             <h2 style="margin: 0 0 10px 0; color: #10B981;">BADGUY. // BOT ONLINE ✅</h2>
-            <p style="color: #94A3B8; font-size: 14px; margin-bottom: 20px;">WhatsApp Web is authenticated and ready to dispatch reminders.</p>
-            ${waClient.info?.wid?.user ? `<p style="font-size: 13px; color: #F59E0B; margin-bottom: 20px;">Connected Device: +${waClient.info.wid.user}</p>` : ''}
+            <p style="color: #94A3B8; font-size: 14px; margin-bottom: 20px;">Baileys WhatsApp Socket is authenticated and ready to dispatch reminders.</p>
+            ${connectedUser ? `<p style="font-size: 13px; color: #F59E0B; margin-bottom: 20px;">Connected Device: +${connectedUser}</p>` : ''}
             <div style="background: #030712; padding: 12px; border-radius: 6px; text-align: left; margin-bottom: 20px;">
               <div style="color: #6B7280; font-size: 11px; margin-bottom: 6px; font-weight: bold;">RECENT SYSTEM LOGS:</div>
               ${logsHtml}
@@ -1581,7 +1593,7 @@ app.get('/admin/qr', async (req, res) => {
         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #1F1212; color: #EF4444; padding: 40px; text-align: center; box-sizing: border-box;">
           <div style="border: 3px solid #EF4444; padding: 30px; background: #2B1818; border-radius: 8px; max-width: 550px; width: 100%;">
             <h2 style="margin: 0 0 10px 0; color: #EF4444;">⚠️ BOT INITIALIZATION ERROR</h2>
-            <p style="color: #FCA5A5; font-size: 13px; margin-bottom: 15px;">${botInitError || 'Could not launch browser process.'}</p>
+            <p style="color: #FCA5A5; font-size: 13px; margin-bottom: 15px;">${botInitError || 'Could not connect WhatsApp socket.'}</p>
             <div style="background: #110B0B; padding: 12px; border-radius: 6px; text-align: left; margin-bottom: 20px;">
               <div style="color: #9CA3AF; font-size: 11px; margin-bottom: 6px; font-weight: bold;">LOG DETAILS:</div>
               ${logsHtml}
@@ -1619,7 +1631,7 @@ app.get('/admin/qr', async (req, res) => {
     }
   }
 
-  // Case 4: Still starting up / downloading Chrome / launching browser
+  // Case 4: Still starting up / connecting socket
   return res.send(`
       <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: monospace; background: #F4F1EA; color: #111; padding: 30px; box-sizing: border-box;">
         <div style="border: 4px solid #111; padding: 30px; background: white; box-shadow: 6px 6px 0px #2D2D2D; max-width: 480px; width: 100%; text-align: center;">
@@ -1627,7 +1639,7 @@ app.get('/admin/qr', async (req, res) => {
           <div style="margin: 20px 0;">
             <div style="font-size: 24px; margin-bottom: 8px;">⏳</div>
             <div style="font-size: 14px; font-weight: bold; color: #2D2D2D;">Status: ${botStatusMessage}</div>
-            <p style="font-size: 12px; color: #666; margin-top: 8px;">Launching headless browser & initializing WhatsApp Web. QR code typically appears in 15–30 seconds.</p>
+            <p style="font-size: 12px; color: #666; margin-top: 8px;">Connecting Baileys pure Node.js WhatsApp socket. QR code appears in seconds.</p>
           </div>
           <div style="background: #F9F9F6; border: 1px solid #DDD; padding: 12px; border-radius: 4px; text-align: left; margin-bottom: 20px;">
             <div style="color: #888; font-size: 10px; font-weight: bold; margin-bottom: 6px;">LIVE STARTUP LOGS:</div>
@@ -1651,11 +1663,10 @@ app.get('/admin/restart-bot', async (req, res) => {
   botInitError = null;
   botStatusMessage = 'RESTARTING';
   try {
-    if (waClient && waClient.pupBrowser) {
-      await waClient.destroy().catch((e) => console.warn('[BADGUY.BOT] Destroy err:', e.message));
+    if (sock) {
+      sock.end(new Error('Manual restart'));
     }
   } catch (e) { }
-  cleanChromiumLocks(AUTH_DIR);
   isBotInitializing = false;
   setTimeout(() => {
     startWhatsAppBot();
@@ -1665,11 +1676,12 @@ app.get('/admin/restart-bot', async (req, res) => {
 
 // GET BOT STATUS & LIVE QR DATA URL
 app.get('/api/bot/status', (req, res) => {
+  const botNumber = sock?.user?.id ? sock.user.id.split(':')[0].replace(/[^0-9]/g, '') : '';
   res.json({
-    connected: isBotReady,
+    connected: Boolean(isBotReady || isWhatsAppReady),
     status: botStatusMessage,
     qrDataUrl: latestQrDataUrl,
-    botNumber: waClient.info?.wid?.user || '',
+    botNumber: botNumber,
     logs: memoryDb.logs || []
   });
 });
@@ -1760,7 +1772,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 BADGUY.BOT Central Express Backend listening on http://localhost:${PORT}`);
   console.log(`   - Multi-User Auth: Google OAuth + JWT`);
   console.log(`   - Database: MongoDB Atlas / Mongoose`);
-  console.log(`   - Central WhatsApp: whatsapp-web.js (QR printed in terminal only)`);
+  console.log(`   - Central WhatsApp: Baileys pure Node.js (Web QR at /admin/qr)`);
   console.log(`   - Auto Cron: 10:00 AM IST daily escalation`);
   console.log(`=============================================================`);
 });

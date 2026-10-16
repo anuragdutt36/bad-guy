@@ -1,7 +1,7 @@
 {
   "name": "badguy-bot-backend",
   "version": "1.0.0",
-  "description": "BADGUY.BOT - Automated WhatsApp-Web.js Hostel Bill Chaser REST API & Cron Daemon",
+  "description": "BADGUY.BOT - Automated Baileys WhatsApp Hostel Bill Chaser REST API & Cron Daemon",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -9,6 +9,7 @@
     "dev": "node --watch server.js"
   },
   "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -17,15 +18,11 @@
     "mongoose": "^9.11.2",
     "node-cron": "^4.6.0",
     "nodemailer": "^10.1.1",
-    "puppeteer": "24.38.0",
+    "pino": "^10.4.0",
     "qrcode": "^1.5.4",
-    "qrcode-terminal": "^0.12.0",
-    "whatsapp-web.js": "git+https://github.com/wwebjs/whatsapp-web.js.git"
+    "qrcode-terminal": "^0.12.0"
   },
   "engines": {
     "node": ">=18.0.0"
-  },
-  "allowScripts": {
-    "puppeteer@24.38.0": true
   }
 }
