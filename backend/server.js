@@ -202,68 +202,78 @@ function buildEscalationMessage(bill, debtor) {
   const payPageUrl = `${baseUrl}/pay/${billId}/${debtorId}`;
   const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId || "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
 
-  // Dynamically switch the payment & confirmation instructions based on the Payer chosen mode
-  const isWebsiteMode = bill.settlementMode === "website_login";
+  function buildEscalationMessage(bill, debtor) {
+    const days = debtor.daysPending || 1;
+    const baseUrl = (process.env.FRONTEND_URL || "https://bad-guy-ten.vercel.app").replace(/\/$/, "");
+    const payPageUrl = `${baseUrl}/pay/${bill._id}/${debtor._id}`;
 
-  const actionBlock = isWebsiteMode
-    ? `🔗 View bill & pay:\n${payPageUrl}`
-    : `💸 Pay via UPI:\n${upiLink}\n\n` +
-    `✅ Already paid? Reply PAID.`;
+    const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId)}&pn=${encodeURIComponent(bill.payerName)}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title)}`;
 
-  const billDetails =
-    `🧾 ${bill.payerName} paid ₹${bill.totalAmount} for *${bill.title}*.\n` +
-    `Your share: *₹${debtor.amount}*`;
+    // Format with Indian commas so WhatsApp doesn't underline 4-digit numbers like 1800 as phone numbers
+    const totalFormatted = Number(bill.totalAmount).toLocaleString("en-IN");
+    const shareFormatted = Number(debtor.amount).toLocaleString("en-IN");
 
-  const paymentDetails =
-    `💰 *Your share: ₹${debtor.amount}*\n\n${actionBlock}`;
+    const isWebsiteMode = bill.settlementMode === "website_login";
 
-  // STAGE 1: DAY 1 — Friendly
-  if (days === 1) {
+    const summaryBlock =
+      `• *Expense:* ${bill.title} (Total: ₹${totalFormatted})\n` +
+      `• *Paid By:* ${bill.payerName}\n` +
+      `• *Your Share:* *₹${shareFormatted}*\n` +
+      `• *UPI ID:* \`${bill.upiId}\``;
+
+    const actionBlock = isWebsiteMode
+      ? `*View Bill & Pay:*\n${payPageUrl}`
+      : `*Pay via UPI:*\n${upiLink}\n\n` +
+      `*Mark Settled:* Reply *PAID* in this chat or confirm at:\n${payPageUrl}`;
+
+    // STAGE 1: DAY 1 — Clean Expense Notice
+    if (days === 1) {
+      return (
+        `*BADGUY. // EXPENSE SPLIT*\n\n` +
+        `Hi ${debtor.name}, *${bill.payerName}* split an expense with you.\n\n` +
+        `${summaryBlock}\n\n` +
+        `${actionBlock}`
+      );
+    }
+
+    // STAGE 2: DAYS 2–3 — Polite Reminder
+    if (days <= 3) {
+      return (
+        `*BADGUY. // PAYMENT REMINDER*\n\n` +
+        `Hi ${debtor.name}, a quick reminder that your share for *${bill.title}* is pending.\n\n` +
+        `${summaryBlock}\n\n` +
+        `${actionBlock}`
+      );
+    }
+
+    // STAGE 3: DAYS 4–5 — Firm Follow-up
+    if (days <= 5) {
+      return (
+        `*BADGUY. // OVERDUE NOTICE (DAY ${days})*\n\n` +
+        `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* has been pending for ${days} days. Please settle your share today.\n\n` +
+        `${summaryBlock}\n\n` +
+        `${actionBlock}`
+      );
+    }
+
+    // STAGE 4: DAYS 6–7 — Strict Reminder
+    if (days <= 7) {
+      return (
+        `*BADGUY. // PENDING SETTLEMENT (DAY ${days})*\n\n` +
+        `Hi ${debtor.name}, it has been ${days} days since *${bill.payerName}* covered *${bill.title}*. Please clear your pending balance of *₹${shareFormatted}* at the earliest.\n\n` +
+        `${summaryBlock}\n\n` +
+        `${actionBlock}`
+      );
+    }
+
+    // STAGE 5: DAY 8+ — Final Escalation
     return (
-      `👋 Hi ${debtor.name}!\n\n` +
-      `${billDetails}\n\n` +
-      `Please settle your share when convenient. Just a friendly reminder! 😄\n\n` +
-      `${paymentDetails}`
+      `*BADGUY. // FINAL PAYMENT NOTICE (DAY ${days})*\n\n` +
+      `Hi ${debtor.name}, your share of *₹${shareFormatted}* for *${bill.title}* is overdue by ${days} days. Please complete the transfer immediately to stop automated daily reminders.\n\n` +
+      `${summaryBlock}\n\n` +
+      `${actionBlock}`
     );
   }
-
-  // STAGE 2: DAYS 2–3 — Gentle
-  if (days <= 3) {
-    return (
-      `🔔 Hi ${debtor.name}, quick reminder!\n\n` +
-      `${billDetails}\n\n` +
-      `Your payment is pending. Even UPI is waiting now! 😂\n\n` +
-      `${paymentDetails}`
-    );
-  }
-
-  // STAGE 3: DAYS 4–5 — Playful
-  if (days <= 5) {
-    return (
-      `😄 Hi ${debtor.name}, where did your money disappear? 🔍\n\n` +
-      `${billDetails}\n\n` +
-      `Please settle it today, bro!\n\n` +
-      `${paymentDetails}`
-    );
-  }
-
-  // STAGE 4: DAYS 6–7 — Firm
-  if (days <= 7) {
-    return (
-      `📢 Hi ${debtor.name}, ${days} days already!\n\n` +
-      `${billDetails}\n\n` +
-      `Even Amazon delivers faster! 😂 Please clear your share today.\n\n` +
-      `${paymentDetails}`
-    );
-  }
-
-  // STAGE 5: DAY 8+ — Final
-  return (
-    `⏰ Hi ${debtor.name}, final reminder!\n\n` +
-    `${billDetails}\n\n` +
-    `We're chasing the payment, not ending the friendship! 😂 Please settle it ASAP.\n\n` +
-    `${paymentDetails}`
-  );
 }
 
 function buildReminderMessage(debtor, bill) {
