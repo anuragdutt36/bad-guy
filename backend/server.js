@@ -264,23 +264,43 @@ function buildReminderMessage(debtor, bill) {
   let botStatusMessage = 'INITIALIZING';
   let latestQrDataUrl = null;
 
-  const MAC_LOCAL_CHROME = '/Users/anuragdutt36/.cache/puppeteer/chrome/mac_arm-146.0.7680.31/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
+  // Cross-platform Chrome auto-discovery (Windows, macOS, Linux)
+  const candidateChromePaths = [
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+    // macOS
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Users/anuragdutt36/.cache/puppeteer/chrome/mac_arm-146.0.7680.31/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    // Windows
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe") : null,
+    process.env.PROGRAMFILES ? path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe") : null,
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    // Linux
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/chromium"
+  ].filter(Boolean);
+
   const puppeteerOpts = {
     headless: true,
     args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-accelerated-2d-canvas',
-      '--no-first-run',
-      '--no-zygote',
-      '--disable-gpu'
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-accelerated-2d-canvas",
+      "--no-first-run",
+      "--no-zygote",
+      "--disable-gpu"
     ]
   };
-  if (process.env.PUPPETEER_EXECUTABLE_PATH) {
-    puppeteerOpts.executablePath = process.env.PUPPETEER_EXECUTABLE_PATH;
-  } else if (fs.existsSync(MAC_LOCAL_CHROME)) {
-    puppeteerOpts.executablePath = MAC_LOCAL_CHROME;
+
+  for (const candidate of candidateChromePaths) {
+    if (fs.existsSync(candidate)) {
+      puppeteerOpts.executablePath = candidate;
+      break;
+    }
   }
 
   const waClient = new Client({
@@ -291,16 +311,15 @@ function buildReminderMessage(debtor, bill) {
     puppeteer: puppeteerOpts
   });
 
-  // Print QR code ONLY in terminal for platform administrator
-  waClient.on('qr', async (qr) => {
+  // Windows & macOS friendly QR code renderer ({ small: true } renders cleanly on PowerShell & CMD)
+  waClient.on("qr", async (qr) => {
     try { latestQrDataUrl = await qrcode.toDataURL(qr); } catch (e) { }
     isBotReady = false;
     isWhatsAppReady = false;
-    botStatusMessage = 'AWAITING_ADMIN_SCAN';
-    console.log('\n=============================================================');
-    console.log('🤖 [BADGUY.BOT // CENTRAL WHATSAPP BUSINESS DISPATCHER]');
-    console.log('👉 PLATFORM ADMIN: SCAN THIS QR CODE ONCE WITH YOUR BUSINESS NUMBER:');
-    console.log('=============================================================\n');
+    botStatusMessage = "AWAITING_ADMIN_SCAN";
+    console.log("\n=============================================================");
+    console.log("[BADGUY.BOT] SCAN THIS QR CODE WITH YOUR WHATSAPP:");
+    console.log("=============================================================\n");
     qrcodeTerminal.generate(qr, { small: true });
   });
 
