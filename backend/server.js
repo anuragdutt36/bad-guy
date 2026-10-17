@@ -196,84 +196,77 @@ function cleanPhoneDigits(rawPhone) {
 // --- 5-STAGE ESCALATION MESSAGE BUILDER ---
 function buildEscalationMessage(bill, debtor) {
   const days = debtor.daysPending || 1;
-  const baseUrl = FRONTEND_URL;
+  const baseUrl = (process.env.FRONTEND_URL || FRONTEND_URL || "https://bad-guy-ten.vercel.app").replace(/\/$/, "");
   const billId = bill._id ? bill._id.toString() : (bill.id || "");
   const debtorId = debtor._id ? debtor._id.toString() : (debtor.id || "");
   const payPageUrl = `${baseUrl}/pay/${billId}/${debtorId}`;
+
   const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId || "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
 
-  function buildEscalationMessage(bill, debtor) {
-    const days = debtor.daysPending || 1;
-    const baseUrl = (process.env.FRONTEND_URL || "https://bad-guy-ten.vercel.app").replace(/\/$/, "");
-    const payPageUrl = `${baseUrl}/pay/${bill._id}/${debtor._id}`;
+  // Format with Indian commas so WhatsApp doesn't underline 4-digit numbers like 1800 as phone numbers
+  const totalFormatted = Number(bill.totalAmount || 0).toLocaleString("en-IN");
+  const shareFormatted = Number(debtor.amount || 0).toLocaleString("en-IN");
 
-    const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId)}&pn=${encodeURIComponent(bill.payerName)}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title)}`;
+  const isWebsiteMode = bill.settlementMode === "website_login";
 
-    // Format with Indian commas so WhatsApp doesn't underline 4-digit numbers like 1800 as phone numbers
-    const totalFormatted = Number(bill.totalAmount).toLocaleString("en-IN");
-    const shareFormatted = Number(debtor.amount).toLocaleString("en-IN");
+  const summaryBlock =
+    `• *Expense:* ${bill.title} (Total: ₹${totalFormatted})\n` +
+    `• *Paid By:* ${bill.payerName}\n` +
+    `• *Your Share:* *₹${shareFormatted}*\n` +
+    `• *UPI ID:* \`${bill.upiId || ""}\``;
 
-    const isWebsiteMode = bill.settlementMode === "website_login";
+  const actionBlock = isWebsiteMode
+    ? `*View Bill & Pay:*\n${payPageUrl}`
+    : `*Pay via UPI:*\n${upiLink}\n\n` +
+    `*Mark Settled:* Reply *PAID* in this chat or confirm at:\n${payPageUrl}`;
 
-    const summaryBlock =
-      `• *Expense:* ${bill.title} (Total: ₹${totalFormatted})\n` +
-      `• *Paid By:* ${bill.payerName}\n` +
-      `• *Your Share:* *₹${shareFormatted}*\n` +
-      `• *UPI ID:* \`${bill.upiId}\``;
-
-    const actionBlock = isWebsiteMode
-      ? `*View Bill & Pay:*\n${payPageUrl}`
-      : `*Pay via UPI:*\n${upiLink}\n\n` +
-      `*Mark Settled:* Reply *PAID* in this chat or confirm at:\n${payPageUrl}`;
-
-    // STAGE 1: DAY 1 — Clean Expense Notice
-    if (days === 1) {
-      return (
-        `*BADGUY. // EXPENSE SPLIT*\n\n` +
-        `Hi ${debtor.name}, *${bill.payerName}* split an expense with you.\n\n` +
-        `${summaryBlock}\n\n` +
-        `${actionBlock}`
-      );
-    }
-
-    // STAGE 2: DAYS 2–3 — Polite Reminder
-    if (days <= 3) {
-      return (
-        `*BADGUY. // PAYMENT REMINDER*\n\n` +
-        `Hi ${debtor.name}, a quick reminder that your share for *${bill.title}* is pending.\n\n` +
-        `${summaryBlock}\n\n` +
-        `${actionBlock}`
-      );
-    }
-
-    // STAGE 3: DAYS 4–5 — Firm Follow-up
-    if (days <= 5) {
-      return (
-        `*BADGUY. // OVERDUE NOTICE (DAY ${days})*\n\n` +
-        `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* has been pending for ${days} days. Please settle your share today.\n\n` +
-        `${summaryBlock}\n\n` +
-        `${actionBlock}`
-      );
-    }
-
-    // STAGE 4: DAYS 6–7 — Strict Reminder
-    if (days <= 7) {
-      return (
-        `*BADGUY. // PENDING SETTLEMENT (DAY ${days})*\n\n` +
-        `Hi ${debtor.name}, it has been ${days} days since *${bill.payerName}* covered *${bill.title}*. Please clear your pending balance of *₹${shareFormatted}* at the earliest.\n\n` +
-        `${summaryBlock}\n\n` +
-        `${actionBlock}`
-      );
-    }
-
-    // STAGE 5: DAY 8+ — Final Escalation
+  // STAGE 1: DAY 1 — Clean Expense Notice
+  if (days === 1) {
     return (
-      `*BADGUY. // FINAL PAYMENT NOTICE (DAY ${days})*\n\n` +
-      `Hi ${debtor.name}, your share of *₹${shareFormatted}* for *${bill.title}* is overdue by ${days} days. Please complete the transfer immediately to stop automated daily reminders.\n\n` +
+      `*BADGUY. // EXPENSE SPLIT*\n\n` +
+      `Hi ${debtor.name}, *${bill.payerName}* split an expense with you.\n\n` +
       `${summaryBlock}\n\n` +
       `${actionBlock}`
     );
   }
+
+  // STAGE 2: DAYS 2–3 — Polite Reminder
+  if (days <= 3) {
+    return (
+      `*BADGUY. // PAYMENT REMINDER*\n\n` +
+      `Hi ${debtor.name}, a quick reminder that your share for *${bill.title}* is pending.\n\n` +
+      `${summaryBlock}\n\n` +
+      `${actionBlock}`
+    );
+  }
+
+  // STAGE 3: DAYS 4–5 — Firm Follow-up
+  if (days <= 5) {
+    return (
+      `*BADGUY. // OVERDUE NOTICE (DAY ${days})*\n\n` +
+      `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* has been pending for ${days} days. Please settle your share today.\n\n` +
+      `${summaryBlock}\n\n` +
+      `${actionBlock}`
+    );
+  }
+
+  // STAGE 4: DAYS 6–7 — Strict Reminder
+  if (days <= 7) {
+    return (
+      `*BADGUY. // PENDING SETTLEMENT (DAY ${days})*\n\n` +
+      `Hi ${debtor.name}, it has been ${days} days since *${bill.payerName}* covered *${bill.title}*. Please clear your pending balance of *₹${shareFormatted}* at the earliest.\n\n` +
+      `${summaryBlock}\n\n` +
+      `${actionBlock}`
+    );
+  }
+
+  // STAGE 5: DAY 8+ — Final Escalation
+  return (
+    `*BADGUY. // FINAL PAYMENT NOTICE (DAY ${days})*\n\n` +
+    `Hi ${debtor.name}, your share of *₹${shareFormatted}* for *${bill.title}* is overdue by ${days} days. Please complete the transfer immediately to stop automated daily reminders.\n\n` +
+    `${summaryBlock}\n\n` +
+    `${actionBlock}`
+  );
 }
 
 function buildReminderMessage(debtor, bill) {
@@ -301,22 +294,39 @@ function addBotLog(msg) {
 }
 
 // --- UNIFIED SEND WHATSAPP MESSAGE HELPER ---
-async function sendWhatsAppMessage(phone10Digit, text) {
+async function sendWhatsAppMessage(rawPhone, text) {
   if (!sock || !isWhatsAppReady) {
-    console.log(`[DISPATCH SIMULATED (BOT NOT CONNECTED)] To: ${phone10Digit}\n${text}`);
-    return { success: false, note: 'WhatsApp Bot not connected yet' };
+    console.error('[BADGUY.BOT] ❌ Cannot send message: Baileys socket is not ready.');
+    throw new Error('WhatsApp bot is not connected yet.');
   }
-  const cleanPhone = cleanPhoneDigits(phone10Digit).slice(-10);
-  if (!cleanPhone || cleanPhone.length !== 10) {
-    throw new Error(`Invalid 10-digit phone number: ${phone10Digit}`);
+
+  // Strip all non-digits and take the last 10 digits (Indian mobile number)
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  const phone10 = digits.slice(-10);
+  if (phone10.length !== 10) {
+    console.error(`[BADGUY.BOT] ❌ Invalid phone number: ${rawPhone}`);
+    throw new Error(`Invalid 10-digit phone number: ${rawPhone}`);
   }
-  const jid = `91${cleanPhone}@s.whatsapp.net`;
+
+  const formattedNumber = `91${phone10}`;
+  let targetJid = `${formattedNumber}@s.whatsapp.net`;
+
   try {
-    const result = await sock.sendMessage(jid, { text });
-    return { success: true, jid, result };
+    // Verify number on WhatsApp and get exact JID (handles LID/JID mapping)
+    const [result] = await sock.onWhatsApp(formattedNumber);
+    if (result && result.exists && result.jid) {
+      targetJid = result.jid;
+    } else {
+      console.warn(`[BADGUY.BOT] ⚠️ Number +${formattedNumber} not confirmed via onWhatsApp, attempting direct send to ${targetJid}`);
+    }
+
+    console.log(`[BADGUY.BOT] 📤 Sending WhatsApp message to ${targetJid}...`);
+    const sentMsg = await sock.sendMessage(targetJid, { text: String(text) });
+    console.log(`[BADGUY.BOT] ✅ Message delivered to ${targetJid} (ID: ${sentMsg?.key?.id})`);
+    return { ...sentMsg, success: true };
   } catch (err) {
-    console.warn(`[BADGUY.BOT] WhatsApp dispatch to ${jid} warning: ${err.message}`);
-    return { success: false, error: err.message };
+    console.error(`[BADGUY.BOT] ❌ Failed to send message to ${targetJid}:`, err.message);
+    throw err;
   }
 }
 
@@ -1292,9 +1302,11 @@ app.post('/api/bills', authenticateToken, async (req, res) => {
     // Immediately dispatch personalized Day 1 WhatsApp alert from central bot
     for (const debtor of createdBill.debtors) {
       const msg = buildReminderMessage(debtor, createdBill);
-      sendWhatsAppMessage(debtor.phone, msg).catch((err) => {
+      try {
+        await sendWhatsAppMessage(debtor.phone, msg);
+      } catch (err) {
         console.error(`[DISPATCH ERROR] Failed for ${debtor.name}:`, err.message);
-      });
+      }
     }
 
     res.json({
@@ -1359,6 +1371,45 @@ app.post('/api/nudge', authenticateToken, async (req, res) => {
     });
   } catch (err) {
     console.error('[POST /api/nudge ERROR]', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 6b. INSTANT NUDGE DEBTOR (URL PARAMETERS ALIAS): POST /api/bills/:billId/nudge/:debtorId
+app.post('/api/bills/:billId/nudge/:debtorId', authenticateToken, async (req, res) => {
+  req.body = { ...req.body, billId: req.params.billId, debtorId: req.params.debtorId };
+  try {
+    const { billId, debtorId } = req.body;
+    let bill = null;
+
+    if (isMongoConnected) {
+      bill = await Bill.findOne({ _id: billId, userId: req.user.id });
+    } else {
+      const b = memoryDb.bills.get(billId);
+      if (b && b.userId.toString() === req.user.id.toString()) bill = b;
+    }
+
+    if (!bill) {
+      return res.status(404).json({ error: 'Bill not found or you do not own it.' });
+    }
+
+    const debtor = bill.debtors.find((d) => (d._id ? d._id.toString() : d.id) === debtorId);
+    if (!debtor) {
+      return res.status(404).json({ error: 'Debtor not found.' });
+    }
+
+    debtor.lastNotifiedAt = new Date();
+    if (isMongoConnected) await bill.save();
+
+    const msg = buildReminderMessage(debtor, bill);
+    await sendWhatsAppMessage(debtor.phone, msg);
+
+    res.json({
+      success: true,
+      message: `Reminder sent to ${debtor.name} via Central WhatsApp Business!`
+    });
+  } catch (err) {
+    console.error('[POST /api/bills/:billId/nudge/:debtorId ERROR]', err);
     res.status(500).json({ error: err.message });
   }
 });
