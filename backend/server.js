@@ -357,18 +357,6 @@ function buildEscalationMessage(bill, debtor) {
     `${actionBlock}`
   );
 }
-// Fallback for Day 31+
-const selected = dailyTemplates[days] || {
-  header: `🚨 *BADGUY. // CRITICAL OVERDUE (DAY ${days})*`,
-  body: `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* for *${bill.title}* is overdue by ${days} days. Daily alerts will persist until this balance is cleared.`
-};
-
-return (
-  `${selected.header}\n\n` +
-  `${selected.body}\n\n` +
-  `${summaryBlock}\n\n` +
-  `${actionBlock}`
-);
 
 function buildReminderMessage(debtor, bill) {
   return buildEscalationMessage(bill, debtor);
