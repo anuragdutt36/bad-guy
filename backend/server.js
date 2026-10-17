@@ -16,7 +16,7 @@ const {
   fetchLatestBaileysVersion
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
-require('dotenv').config();
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const nodemailer = require('nodemailer');
 
@@ -373,6 +373,8 @@ let latestQR = null;
 let botLogs = [];
 let sock = null;
 let isBotInitializing = false;
+const jidToPhoneCache = new Map();
+const phoneToJidCache = new Map();
 
 function addBotLog(msg) {
   const time = new Date().toLocaleTimeString('en-US', { hour12: false });
@@ -408,6 +410,10 @@ async function sendWhatsAppMessage(rawPhone, text) {
     } else {
       console.warn(`[BADGUY.BOT] ⚠️ Number +${formattedNumber} not confirmed via onWhatsApp, attempting direct send to ${targetJid}`);
     }
+
+    // Cache mapping between JID and phone10 so incoming replies from LIDs are instantly resolved
+    jidToPhoneCache.set(targetJid, phone10);
+    phoneToJidCache.set(phone10, targetJid);
 
     console.log(`[BADGUY.BOT] 📤 Sending WhatsApp message to ${targetJid}...`);
     const sentMsg = await sock.sendMessage(targetJid, { text: String(text) });
@@ -525,22 +531,91 @@ async function startWhatsAppBot() {
           const remoteJid = msg.key.remoteJid;
           if (!remoteJid || remoteJid === 'status@broadcast') continue;
 
+          // Unwrap ephemeral, viewOnce, or media messages to get the text content
+          const innerMessage =
+            msg.message.ephemeralMessage?.message ||
+            msg.message.viewOnceMessage?.message ||
+            msg.message.viewOnceMessageV2?.message ||
+            msg.message.documentWithCaptionMessage?.message ||
+            msg.message;
+
           const rawBody = (
-            msg.message?.conversation ||
-            msg.message?.extendedTextMessage?.text ||
+            innerMessage.conversation ||
+            innerMessage.extendedTextMessage?.text ||
+            innerMessage.imageMessage?.caption ||
+            innerMessage.videoMessage?.caption ||
+            innerMessage.buttonsResponseMessage?.selectedButtonId ||
+            innerMessage.templateButtonReplyMessage?.selectedId ||
+            innerMessage.listResponseMessage?.singleSelectReply?.selectedRowId ||
             ''
           ).trim();
           if (!rawBody) continue;
 
           const textBody = rawBody.toUpperCase();
-          const senderDigits = remoteJid.replace(/[^0-9]/g, '');
           const baseUrl = FRONTEND_URL;
+
+          // Extract sender's 10-digit phone number across normal JIDs and WhatsApp LIDs (@lid)
+          const candidateJids = [];
+          if (remoteJid) candidateJids.push(remoteJid);
+          if (msg.key.remoteJidAlt) candidateJids.push(msg.key.remoteJidAlt);
+          if (msg.key.participantAlt) candidateJids.push(msg.key.participantAlt);
+          if (msg.key.participant) candidateJids.push(msg.key.participant);
+
+          let senderPhone = '';
+          // 1. Check in-memory JID cache (populated when bot sent reminders to debtor)
+          for (const jid of candidateJids) {
+            if (jidToPhoneCache.has(jid)) {
+              senderPhone = jidToPhoneCache.get(jid);
+              break;
+            }
+          }
+
+          // 2. If not found in cache and remoteJid is @lid, try Baileys internal signal LID mapping
+          if (!senderPhone && remoteJid.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+            try {
+              const mappedPn = await sock.signalRepository.lidMapping.getPNForLID(remoteJid);
+              if (mappedPn) candidateJids.push(mappedPn);
+            } catch (lidErr) { }
+          }
+
+          // 3. Extract phone digits from standard @s.whatsapp.net JID
+          if (!senderPhone) {
+            for (const jid of candidateJids) {
+              if (typeof jid === 'string' && jid.endsWith('@s.whatsapp.net')) {
+                const digits = jid.replace(/\D/g, '');
+                if (digits.length >= 10) {
+                  senderPhone = digits.slice(-10);
+                  break;
+                }
+              }
+            }
+          }
+
+          // 4. Fallback: extract digits from non-LID JIDs
+          if (!senderPhone) {
+            for (const jid of candidateJids) {
+              if (typeof jid === 'string' && !jid.endsWith('@lid')) {
+                const digits = jid.split('@')[0].replace(/\D/g, '');
+                if (digits.length >= 10) {
+                  senderPhone = digits.slice(-10);
+                  break;
+                }
+              }
+            }
+          }
+
+          console.log(`[BADGUY.BOT] 📩 Inbound WhatsApp from ${remoteJid} (Phone: ${senderPhone || 'unknown'}): "${rawBody}"`);
 
           const replySender = async (replyText) => {
             try {
-              await sock.sendMessage(remoteJid, { text: replyText }, { quoted: msg });
+              try {
+                await sock.sendMessage(remoteJid, { text: replyText }, { quoted: msg });
+              } catch (quoteErr) {
+                await sock.sendMessage(remoteJid, { text: replyText });
+              }
+              console.log(`[BADGUY.BOT] 📤 Sent reply to ${remoteJid}`);
             } catch (replyErr) {
-              console.error('[BADGUY.BOT] Error sending reply to', remoteJid, replyErr.message);
+              console.error('[BADGUY.BOT] ❌ Error sending reply to', remoteJid, replyErr.message);
             }
           };
 
@@ -554,38 +629,20 @@ async function startWhatsAppBot() {
             let foundBill = null;
             let targetDebtor = null;
 
-            if (isMongoConnected) {
-              const bills = await Bill.find({ 'debtors.status': 'claimed_paid' });
-              for (const b of bills) {
-                const pDigits = cleanPhoneDigits(b.payerPhone);
-                if (pDigits && pDigits.slice(-10) === senderDigits.slice(-10)) {
-                  for (const d of b.debtors) {
-                    if (d.status === 'claimed_paid') {
-                      if (textBody.includes(d.name.trim().toUpperCase()) || !targetDebtor) {
-                        foundBill = b;
-                        targetDebtor = d;
-                        if (textBody.includes(d.name.trim().toUpperCase())) break;
-                      }
+            const allBills = isMongoConnected ? await Bill.find({ 'debtors.status': 'claimed_paid' }) : Array.from(memoryDb.bills.values());
+            for (const b of allBills) {
+              const pDigits = cleanPhoneDigits(b.payerPhone);
+              if (senderPhone && pDigits && pDigits.slice(-10) === senderPhone) {
+                for (const d of b.debtors) {
+                  if (d.status === 'claimed_paid') {
+                    if (textBody.includes(d.name.trim().toUpperCase()) || !targetDebtor) {
+                      foundBill = b;
+                      targetDebtor = d;
+                      if (textBody.includes(d.name.trim().toUpperCase())) break;
                     }
                   }
-                  if (foundBill && targetDebtor) break;
                 }
-              }
-            } else {
-              for (const b of memoryDb.bills.values()) {
-                const pDigits = cleanPhoneDigits(b.payerPhone);
-                if (pDigits && pDigits.slice(-10) === senderDigits.slice(-10)) {
-                  for (const d of b.debtors) {
-                    if (d.status === 'claimed_paid') {
-                      if (textBody.includes(d.name.trim().toUpperCase()) || !targetDebtor) {
-                        foundBill = b;
-                        targetDebtor = d;
-                        if (textBody.includes(d.name.trim().toUpperCase())) break;
-                      }
-                    }
-                  }
-                  if (foundBill && targetDebtor) break;
-                }
+                if (foundBill && targetDebtor) break;
               }
             }
 
@@ -597,12 +654,10 @@ async function startWhatsAppBot() {
 
                 console.log(`[PAYER CONFIRM] ${foundBill.payerName} confirmed payment for ${targetDebtor.name} on "${foundBill.title}"`);
 
-                // Reply to Payer
                 await replySender(
                   `🎉 Confirmed! *${targetDebtor.name}*'s share of ₹${targetDebtor.amount} for *${foundBill.title}* is now marked SETTLED.`
                 );
 
-                // Message the Debtor
                 await sendWhatsAppMessage(
                   targetDebtor.phone,
                   `🎉 *Payment Verified!* *${foundBill.payerName}* confirmed receiving your ₹${targetDebtor.amount} for *${foundBill.title}*. You're all settled up! 🤝`
@@ -618,12 +673,10 @@ async function startWhatsAppBot() {
 
                 console.log(`[PAYER REJECT] ${foundBill.payerName} rejected payment for ${targetDebtor.name} on "${foundBill.title}"`);
 
-                // Reply to Payer
                 await replySender(
                   `⚠️ Got it. Marked *${targetDebtor.name}* back to UNPAID and resumed daily reminders.`
                 );
 
-                // Message the Debtor
                 await sendWhatsAppMessage(
                   targetDebtor.phone,
                   `⚠️ *Payment Not Found:* *${foundBill.payerName}* checked their bank account and hasn't received ₹${targetDebtor.amount} for *${foundBill.title}* yet. Daily reminders remain active.`
@@ -635,43 +688,38 @@ async function startWhatsAppBot() {
           }
 
           // =========================================================================
-          // CASE A: DEBTOR REPLIES "PAID" (or "paid", "done", "sent")
+          // CASE A: DEBTOR REPLIES "PAID" (or "paid", "done", "sent", "settled")
           // =========================================================================
           const isDebtorPaid =
-            textBody === 'PAID' ||
+            textBody.includes('PAID') ||
+            textBody.includes('DONE') ||
+            textBody.includes('SENT') ||
+            textBody.includes('SETTLED') ||
+            textBody.includes('PAYMENT COMPLETED') ||
+            textBody.includes('PAYMENT DONE') ||
             textBody.startsWith('PAID') ||
-            textBody === 'DONE' ||
-            textBody === 'SENT' ||
-            textBody.includes('PAID');
+            textBody.startsWith('DONE') ||
+            textBody.startsWith('SENT');
 
           if (isDebtorPaid) {
             let matchedBill = null;
             let matchedDebtor = null;
+            let alreadyClaimedDebtor = null;
+            let alreadyClaimedBill = null;
 
-            if (isMongoConnected) {
-              const bills = await Bill.find({ 'debtors.status': 'unpaid' });
-              for (const bill of bills) {
-                for (const debtor of bill.debtors) {
-                  const dDigits = cleanPhoneDigits(debtor.phone);
-                  if (dDigits.slice(-10) === senderDigits.slice(-10) && debtor.status === 'unpaid') {
+            const allBills = isMongoConnected ? await Bill.find() : Array.from(memoryDb.bills.values());
+            for (const bill of allBills) {
+              for (const debtor of bill.debtors) {
+                const dDigits = cleanPhoneDigits(debtor.phone);
+                if (senderPhone && dDigits.slice(-10) === senderPhone) {
+                  if (debtor.status === 'unpaid' && !matchedBill) {
                     matchedBill = bill;
                     matchedDebtor = debtor;
-                    break;
+                  } else if (debtor.status === 'claimed_paid' && !alreadyClaimedBill) {
+                    alreadyClaimedBill = bill;
+                    alreadyClaimedDebtor = debtor;
                   }
                 }
-                if (matchedBill) break;
-              }
-            } else {
-              for (const bill of memoryDb.bills.values()) {
-                for (const debtor of bill.debtors) {
-                  const dDigits = cleanPhoneDigits(debtor.phone);
-                  if (dDigits.slice(-10) === senderDigits.slice(-10) && debtor.status === 'unpaid') {
-                    matchedBill = bill;
-                    matchedDebtor = debtor;
-                    break;
-                  }
-                }
-                if (matchedBill) break;
               }
             }
 
@@ -688,19 +736,19 @@ async function startWhatsAppBot() {
                 return;
               }
 
-              // If settlementMode === 'whatsapp_reply':
+              // Update debtor status to claimed_paid
               matchedDebtor.status = 'claimed_paid';
               matchedDebtor.utrNote = `Replied "${rawBody}" via WhatsApp Chat`;
               if (isMongoConnected) await matchedBill.save();
 
               console.log(`[DEBTOR PAID REPLY] ${matchedDebtor.name} replied PAID for "${matchedBill.title}"`);
 
-              // Reply to the friend confirming their reminders are paused
+              // Reply to debtor
               await replySender(
                 `✅ Got it, *${matchedDebtor.name}*! I've paused your reminders for *${matchedBill.title}* (₹${matchedDebtor.amount}) and notified *${matchedBill.payerName}* to confirm receipt.`
               );
 
-              // Immediately send WhatsApp alert to bill.payerPhone to verify their bank balance
+              // Notify payer
               if (matchedBill.payerPhone) {
                 const payerAlertText =
                   `🔔 *Payment Claimed!*\n` +
@@ -714,6 +762,15 @@ async function startWhatsAppBot() {
                   console.error('[NOTIFY PAYER ERROR]', e.message)
                 );
               }
+            } else if (alreadyClaimedDebtor && alreadyClaimedBill) {
+              await replySender(
+                `ℹ️ Hi *${alreadyClaimedDebtor.name}*, your payment for *${alreadyClaimedBill.title}* (₹${alreadyClaimedDebtor.amount}) has already been recorded and is awaiting *${alreadyClaimedBill.payerName}*'s confirmation. Reminders are paused!`
+              );
+            } else {
+              console.log(`[BADGUY.BOT] ⚠️ Debtor replied "${rawBody}" but no unpaid bill found for phone "${senderPhone || remoteJid}".`);
+              await replySender(
+                `👋 Thanks for the message! I received your *"${rawBody}"* confirmation, but I couldn't find an active unpaid bill linked to this WhatsApp number (${senderPhone || 'unknown'}).\n\nIf you recently split a bill, please check with your friend to make sure your exact 10-digit WhatsApp number was registered.`
+              );
             }
           }
         }
