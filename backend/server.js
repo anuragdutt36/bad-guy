@@ -193,15 +193,15 @@ function cleanPhoneDigits(rawPhone) {
   return String(rawPhone).replace(/[^0-9]/g, '');
 }
 
-// --- 5-STAGE ESCALATION MESSAGE BUILDER ---
+// --- 30-DAY ESCALATION MESSAGE BUILDER ---
 function buildEscalationMessage(bill, debtor) {
-  const days = debtor.daysPending || 1;
+  const days = Math.max(1, Number(debtor.daysPending) || 1);
   const baseUrl = (process.env.FRONTEND_URL || FRONTEND_URL || "https://bad-guy-ten.vercel.app").replace(/\/$/, "");
   const billId = bill._id ? bill._id.toString() : (bill.id || "");
   const debtorId = debtor._id ? debtor._id.toString() : (debtor.id || "");
   const payPageUrl = `${baseUrl}/pay/${billId}/${debtorId}`;
 
-  const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId || "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
+  const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId \vert{}\vert{} "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
 
   // Format with Indian commas so WhatsApp doesn't underline 4-digit numbers like 1800 as phone numbers
   const totalFormatted = Number(bill.totalAmount || 0).toLocaleString("en-IN");
@@ -210,60 +210,149 @@ function buildEscalationMessage(bill, debtor) {
   const isWebsiteMode = bill.settlementMode === "website_login";
 
   const summaryBlock =
-    `• *Expense:* ${bill.title} (Total: ₹${totalFormatted})\n` +
-    `• *Paid By:* ${bill.payerName}\n` +
-    `• *Your Share:* *₹${shareFormatted}*\n` +
-    `• *UPI ID:* \`${bill.upiId || ""}\``;
+    `📋 *Expense:* ${bill.title} (Total: ₹${totalFormatted})\n` +
+    `👤 *Paid By:* ${bill.payerName}\n` +
+    `💳 *Your Share:* *₹${shareFormatted}*\n` +
+    `🏦 *UPI ID:* \`${bill.upiId || ""}\``;
 
   const actionBlock = isWebsiteMode
-    ? `*View Bill & Pay:*\n${payPageUrl}`
-    : `*Pay via UPI:*\n${upiLink}\n\n` +
-    `*Mark Settled:* Reply *PAID* in this chat or confirm at:\n${payPageUrl}`;
+    ? `🔗 *View Bill & Pay:*\n${payPageUrl}`
+    : `⚡ *Pay via UPI:*\n${upiLink}\n\n` +
+    `✅ *Mark Settled:* Reply *PAID* in this chat or confirm at:\n${payPageUrl}`;
 
-  // STAGE 1: DAY 1 — Clean Expense Notice
-  if (days === 1) {
-    return (
-      `*BADGUY. // EXPENSE SPLIT*\n\n` +
-      `Hi ${debtor.name}, *${bill.payerName}* split an expense with you.\n\n` +
-      `${summaryBlock}\n\n` +
-      `${actionBlock}`
-    );
-  }
+  // 30-Day Custom Message Schedule
+  const dailyTemplates = {
+    1: {
+      header: `🧾 *BADGUY. // EXPENSE SPLIT*`,
+      body: `Hi ${debtor.name}, *${bill.payerName}* split an expense with you for *${bill.title}*.`
+    },
+    2: {
+      header: `🔔 *BADGUY. // DAY 2 REMINDER*`,
+      body: `Hi ${debtor.name}, a quick reminder that your share of *₹${shareFormatted}* for *${bill.title}* is pending.`
+    },
+    3: {
+      header: `🔔 *BADGUY. // DAY 3 REMINDER*`,
+      body: `Hi ${debtor.name}, following up on your *₹${shareFormatted}* share for *${bill.title}*. Please settle when convenient.`
+    },
+    4: {
+      header: `📌 *BADGUY. // DAY 4 FOLLOW-UP*`,
+      body: `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* is still pending. Please clear this today.`
+    },
+    5: {
+      header: `📌 *BADGUY. // DAY 5 NOTICE*`,
+      body: `Hi ${debtor.name}, it has been 5 days since *${bill.payerName}* covered *${bill.title}*. Kindly transfer your share of *₹${shareFormatted}*.`
+    },
+    6: {
+      header: `⏳ *BADGUY. // DAY 6 NOTICE*`,
+      body: `Hi ${debtor.name}, your balance of *₹${shareFormatted}* for *${bill.title}* remains unsettled. Please complete the transfer today.`
+    },
+    7: {
+      header: `🗓️ *BADGUY. // 1 WEEK PENDING (DAY 7)*`,
+      body: `Hi ${debtor.name}, this split has been open for a full week. Please settle *₹${shareFormatted}* with *${bill.payerName}* today.`
+    },
+    8: {
+      header: `⏳ *BADGUY. // DAY 8 OVERDUE*`,
+      body: `Hi ${debtor.name}, your share for *${bill.title}* is now over a week overdue. Please clear *₹${shareFormatted}* at the earliest.`
+    },
+    9: {
+      header: `⏳ *BADGUY. // DAY 9 OVERDUE*`,
+      body: `Hi ${debtor.name}, *${bill.payerName}* is still awaiting your *₹${shareFormatted}* transfer for *${bill.title}*.`
+    },
+    10: {
+      header: `⚠️ *BADGUY. // 10 DAYS PENDING*`,
+      body: `Hi ${debtor.name}, it has been 10 days since *${bill.title}* was paid. Please prioritize settling *₹${shareFormatted}* today.`
+    },
+    11: {
+      header: `📌 *BADGUY. // DAY 11 OVERDUE*`,
+      body: `Hi ${debtor.name}, daily automated reminder: *₹${shareFormatted}* is still due to *${bill.payerName}* for *${bill.title}*.`
+    },
+    12: {
+      header: `📌 *BADGUY. // DAY 12 OVERDUE*`,
+      body: `Hi ${debtor.name}, your payment of *₹${shareFormatted}* for *${bill.title}* is delayed by 12 days. Please close this balance today.`
+    },
+    13: {
+      header: `⏳ *BADGUY. // DAY 13 OVERDUE*`,
+      body: `Hi ${debtor.name}, please take a moment to transfer *₹${shareFormatted}* to *${bill.payerName}* and mark this bill settled.`
+    },
+    14: {
+      header: `⚠️ *BADGUY. // 2 WEEKS OVERDUE (DAY 14)*`,
+      body: `Hi ${debtor.name}, two weeks have passed since *${bill.payerName}* covered *${bill.title}*. Please clear your *₹${shareFormatted}* share immediately.`
+    },
+    15: {
+      header: `⚠️ *BADGUY. // DAY 15 ESCALATION*`,
+      body: `Hi ${debtor.name}, half a month has passed. Your share of *₹${shareFormatted}* for *${bill.title}* requires immediate settlement.`
+    },
+    16: {
+      header: `📢 *BADGUY. // DAY 16 ESCALATION*`,
+      body: `Hi ${debtor.name}, automated collection notice: *₹${shareFormatted}* remains unpaid to *${bill.payerName}* for *${bill.title}*.`
+    },
+    17: {
+      header: `📢 *BADGUY. // DAY 17 ESCALATION*`,
+      body: `Hi ${debtor.name}, delaying small settlements puts an unfair burden on *${bill.payerName}*. Please pay *₹${shareFormatted}* today.`
+    },
+    18: {
+      header: `⚠️ *BADGUY. // DAY 18 ESCALATION*`,
+      body: `Hi ${debtor.name}, 18 days overdue. Please transfer *₹${shareFormatted}* for *${bill.title}* to stop these daily alerts.`
+    },
+    19: {
+      header: `⚠️ *BADGUY. // DAY 19 ESCALATION*`,
+      body: `Hi ${debtor.name}, your pending balance of *₹${shareFormatted}* for *${bill.title}* is still unverified. Please settle up now.`
+    },
+    20: {
+      header: `❗ *BADGUY. // 20 DAYS OVERDUE*`,
+      body: `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* is now 20 days overdue. Please clear this immediately.`
+    },
+    21: {
+      header: `❗ *BADGUY. // 3 WEEKS OVERDUE (DAY 21)*`,
+      body: `Hi ${debtor.name}, it has been three full weeks since *${bill.title}*. Please settle *₹${shareFormatted}* with *${bill.payerName}* today.`
+    },
+    22: {
+      header: `⚠️ *BADGUY. // DAY 22 STRICT NOTICE*`,
+      body: `Hi ${debtor.name}, your *₹${shareFormatted}* dues for *${bill.title}* are seriously delayed. Please initiate the UPI transfer now.`
+    },
+    23: {
+      header: `⚠️ *BADGUY. // DAY 23 STRICT NOTICE*`,
+      body: `Hi ${debtor.name}, *${bill.payerName}* covered your share 23 days ago. Please return *₹${shareFormatted}* today.`
+    },
+    24: {
+      header: `⏳ *BADGUY. // DAY 24 STRICT NOTICE*`,
+      body: `Hi ${debtor.name}, 24 days pending. Automated reminders will continue daily until *₹${shareFormatted}* is settled.`
+    },
+    25: {
+      header: `❗ *BADGUY. // 25 DAYS OVERDUE*`,
+      body: `Hi ${debtor.name}, 25 days have elapsed since *${bill.title}*. Please clear your *₹${shareFormatted}* balance without further delay.`
+    },
+    26: {
+      header: `❗ *BADGUY. // DAY 26 DEFAULT NOTICE*`,
+      body: `Hi ${debtor.name}, your unpaid share of *₹${shareFormatted}* to *${bill.payerName}* is approaching one full month overdue.`
+    },
+    27: {
+      header: `❗ *BADGUY. // DAY 27 DEFAULT NOTICE*`,
+      body: `Hi ${debtor.name}, please settle your long-pending *₹${shareFormatted}* share for *${bill.title}* today.`
+    },
+    28: {
+      header: `🚨 *BADGUY. // 4 WEEKS OVERDUE (DAY 28)*`,
+      body: `Hi ${debtor.name}, four weeks have passed and *₹${shareFormatted}* for *${bill.title}* is still unpaid to *${bill.payerName}*.`
+    },
+    29: {
+      header: `🚨 *BADGUY. // DAY 29 FINAL WARNING*`,
+      body: `Hi ${debtor.name}, tomorrow marks 30 days of non-payment for *${bill.title}*. Please transfer *₹${shareFormatted}* immediately.`
+    },
+    30: {
+      header: `🚨 *BADGUY. // 30 DAYS OVERDUE — MONTHLY DEFAULT*`,
+      body: `Hi ${debtor.name}, your share of *₹${shareFormatted}* for *${bill.title}* has been unpaid for a full month (30 days). Please complete the transfer to *${bill.payerName}* immediately.`
+    }
+  };
 
-  // STAGE 2: DAYS 2–3 — Polite Reminder
-  if (days <= 3) {
-    return (
-      `*BADGUY. // PAYMENT REMINDER*\n\n` +
-      `Hi ${debtor.name}, a quick reminder that your share for *${bill.title}* is pending.\n\n` +
-      `${summaryBlock}\n\n` +
-      `${actionBlock}`
-    );
-  }
+  // Fallback for Day 31+
+  const selected = dailyTemplates[days] || {
+    header: `🚨 *BADGUY. // CRITICAL OVERDUE (DAY ${days})*`,
+    body: `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* for *${bill.title}* is overdue by ${days} days. Daily alerts will persist until this balance is cleared.`
+  };
 
-  // STAGE 3: DAYS 4–5 — Firm Follow-up
-  if (days <= 5) {
-    return (
-      `*BADGUY. // OVERDUE NOTICE (DAY ${days})*\n\n` +
-      `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* has been pending for ${days} days. Please settle your share today.\n\n` +
-      `${summaryBlock}\n\n` +
-      `${actionBlock}`
-    );
-  }
-
-  // STAGE 4: DAYS 6–7 — Strict Reminder
-  if (days <= 7) {
-    return (
-      `*BADGUY. // PENDING SETTLEMENT (DAY ${days})*\n\n` +
-      `Hi ${debtor.name}, it has been ${days} days since *${bill.payerName}* covered *${bill.title}*. Please clear your pending balance of *₹${shareFormatted}* at the earliest.\n\n` +
-      `${summaryBlock}\n\n` +
-      `${actionBlock}`
-    );
-  }
-
-  // STAGE 5: DAY 8+ — Final Escalation
   return (
-    `*BADGUY. // FINAL PAYMENT NOTICE (DAY ${days})*\n\n` +
-    `Hi ${debtor.name}, your share of *₹${shareFormatted}* for *${bill.title}* is overdue by ${days} days. Please complete the transfer immediately to stop automated daily reminders.\n\n` +
+    `${selected.header}\n\n` +
+    `${selected.body}\n\n` +
     `${summaryBlock}\n\n` +
     `${actionBlock}`
   );
