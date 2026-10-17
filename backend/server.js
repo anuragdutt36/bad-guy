@@ -192,7 +192,6 @@ function cleanPhoneDigits(rawPhone) {
   if (!rawPhone) return '';
   return String(rawPhone).replace(/[^0-9]/g, '');
 }
-
 // --- 30-DAY ESCALATION MESSAGE BUILDER ---
 function buildEscalationMessage(bill, debtor) {
   const days = Math.max(1, Number(debtor.daysPending) || 1);
@@ -201,24 +200,25 @@ function buildEscalationMessage(bill, debtor) {
   const debtorId = debtor._id ? debtor._id.toString() : (debtor.id || "");
   const payPageUrl = `${baseUrl}/pay/${billId}/${debtorId}`;
 
-  const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId || "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
+  const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId \vert{}\vert{} "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
 
   // Format with Indian commas so WhatsApp doesn't underline 4-digit numbers like 1800 as phone numbers
   const totalFormatted = Number(bill.totalAmount || 0).toLocaleString("en-IN");
   const shareFormatted = Number(debtor.amount || 0).toLocaleString("en-IN");
 
-  const isWebsiteMode = bill.settlementMode === "website_login";
+  // 1st Priority: WhatsApp Mode (default) | 2nd Priority: Website Login Mode
+  const isWhatsAppMode = bill.settlementMode !== "website_login";
 
   const summaryBlock =
-    `📋 *Expense:* ${bill.title} (Total: ₹${totalFormatted})\n` +
-    `👤 *Paid By:* ${bill.payerName}\n` +
-    `💳 *Your Share:* *₹${shareFormatted}*\n` +
-    `🏦 *UPI ID:* \`${bill.upiId || ""}\``;
+    `• *Expense:* ${bill.title} (Total: ₹${totalFormatted})\n` +
+    `• *Paid By:* ${bill.payerName}\n` +
+    `• *Your Share:* *₹${shareFormatted}*\n` +
+    `• *UPI ID:* \`${bill.upiId || ""}\``;
 
-  const actionBlock = isWebsiteMode
-    ? `🔗 *View Bill & Pay:*\n${payPageUrl}`
-    : `⚡ *Pay via UPI:*\n${upiLink}\n\n` +
-    `✅ *Mark Settled:* Reply *PAID* in this chat or confirm at:\n${payPageUrl}`;
+  const actionBlock = isWhatsAppMode
+    ? `*Pay via UPI:*\n${upiLink}\n\n` +
+    `*Mark Settled:* Reply *PAID* in this chat or confirm at:\n${payPageUrl}`
+    : `*View Bill & Pay:*\n${payPageUrl}`;
 
   // 30-Day Custom Message Schedule
   const dailyTemplates = {
@@ -356,6 +356,19 @@ function buildEscalationMessage(bill, debtor) {
     `${summaryBlock}\n\n` +
     `${actionBlock}`
   );
+}
+// Fallback for Day 31+
+const selected = dailyTemplates[days] || {
+  header: `🚨 *BADGUY. // CRITICAL OVERDUE (DAY ${days})*`,
+  body: `Hi ${debtor.name}, your payment of *₹${shareFormatted}* to *${bill.payerName}* for *${bill.title}* is overdue by ${days} days. Daily alerts will persist until this balance is cleared.`
+};
+
+return (
+  `${selected.header}\n\n` +
+  `${selected.body}\n\n` +
+  `${summaryBlock}\n\n` +
+  `${actionBlock}`
+);
 }
 
 function buildReminderMessage(debtor, bill) {
@@ -1023,7 +1036,7 @@ app.post('/api/auth/send-whatsapp-otp', authenticateToken, async (req, res) => {
       `🔐 *Verification Code*\n\n` +
       `Your OTP is: *${otpCode}*\n\n` +
       `⏳ Valid for 10 minutes.\n\n` +
-      `🤫 Keep it secret. Don't share it with anyone!`;
+      `Keep it secret. Don't share it with anyone!`;
 
 
     console.log(
