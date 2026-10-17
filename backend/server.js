@@ -201,7 +201,7 @@ function buildEscalationMessage(bill, debtor) {
   const debtorId = debtor._id ? debtor._id.toString() : (debtor.id || "");
   const payPageUrl = `${baseUrl}/pay/${billId}/${debtorId}`;
 
-  const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId \vert{}\vert{} "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
+  const upiLink = `upi://pay?pa=${encodeURIComponent(bill.upiId || "")}&pn=${encodeURIComponent(bill.payerName || "")}&am=${debtor.amount}&cu=INR&tn=${encodeURIComponent(bill.title || "")}`;
 
   // Format with Indian commas so WhatsApp doesn't underline 4-digit numbers like 1800 as phone numbers
   const totalFormatted = Number(bill.totalAmount || 0).toLocaleString("en-IN");
